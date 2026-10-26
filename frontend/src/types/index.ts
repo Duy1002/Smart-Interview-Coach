@@ -5,6 +5,16 @@ export interface Question {
   category: string;
   text: string;
   hint: string;
+  topic?: string;
+}
+
+export interface ScenarioSummary {
+  id: string;
+  title: string;
+  description: string;
+  target_role: string;
+  icon: string;
+  question_count: number;
 }
 
 export interface RealtimeAlert {

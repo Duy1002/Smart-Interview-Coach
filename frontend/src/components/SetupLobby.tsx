@@ -1,12 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, Mic, Play, Settings2, ShieldCheck, UserCheck } from 'lucide-react';
-import { Question, SessionMode } from '../types';
+import { Bot, Briefcase, Camera, Mic, Play, Settings2, ShieldCheck, Sparkles, UserCheck } from 'lucide-react';
+import { Question, ScenarioSummary, SessionMode } from '../types';
 import { AudioVisualizer } from './AudioVisualizer';
 
 interface SetupLobbyProps {
   questions: Question[];
   selectedMode: SessionMode;
   onModeChange: (mode: SessionMode) => void;
+  scenarios?: ScenarioSummary[];
+  selectedScenario?: string;
+  onScenarioChange?: (scenarioId: string) => void;
   onStart: () => void;
   isMediaPipeReady: boolean;
   calibrateNeutral: () => void;
@@ -18,6 +21,9 @@ export const SetupLobby: React.FC<SetupLobbyProps> = ({
   questions,
   selectedMode,
   onModeChange,
+  scenarios = [],
+  selectedScenario = 'ai_intern',
+  onScenarioChange,
   onStart,
   isMediaPipeReady,
   calibrateNeutral,
@@ -123,11 +129,72 @@ export const SetupLobby: React.FC<SetupLobbyProps> = ({
 
         {/* Right Column: Settings & Question Selection */}
         <div className="md:col-span-5 space-y-6">
+          {/* Scenario Selector */}
+          <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
+            <div className="flex items-center gap-2 text-white font-semibold text-sm">
+              <Briefcase className="w-4 h-4 text-indigo-400" />
+              <span>1. Chọn kịch bản phỏng vấn</span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2.5">
+              {(scenarios.length > 0 ? scenarios : [
+                {
+                  id: 'ai_intern',
+                  title: 'Thực tập sinh Trí tuệ Nhân tạo (AI/ML Intern)',
+                  description: 'Phỏng vấn kỹ thuật Machine Learning nền tảng (Overfitting, Bias/Variance, Metric phân loại) và kinh nghiệm giải quyết vấn đề mô hình thực tế.',
+                  target_role: 'AI / ML Engineer',
+                  icon: 'Bot',
+                  question_count: 6,
+                },
+                {
+                  id: 'general_hr',
+                  title: 'Phỏng vấn Nhân sự & Hành vi (General HR)',
+                  description: 'Đánh giá kỹ năng mềm, giải quyết xung đột nhóm, quản lý áp lực deadline, khả năng thích ứng và định hướng phát triển.',
+                  target_role: 'Tất cả các vị trí',
+                  icon: 'Users',
+                  question_count: 6,
+                }
+              ]).map((sc) => {
+                const isSelected = selectedScenario === sc.id;
+                return (
+                  <div
+                    key={sc.id}
+                    onClick={() => onScenarioChange && onScenarioChange(sc.id)}
+                    className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${
+                      isSelected
+                        ? 'bg-indigo-500/10 border-indigo-500 text-white shadow-sm ring-1 ring-indigo-500/50'
+                        : 'bg-slate-950/40 border-slate-800 text-slate-400 hover:border-slate-700'
+                    }`}
+                  >
+                    <div className={`mt-0.5 p-2 rounded-lg border text-indigo-400 ${
+                      isSelected ? 'bg-indigo-500/20 border-indigo-500/40' : 'bg-slate-900 border-slate-800'
+                    }`}>
+                      {sc.id === 'ai_intern' ? <Bot className="w-4 h-4" /> : <Briefcase className="w-4 h-4" />}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between">
+                        <div className={`text-sm font-semibold ${isSelected ? 'text-white' : 'text-slate-200'}`}>
+                          {sc.title}
+                        </div>
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-medium">
+                          {sc.question_count} câu hỏi
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-400 mt-1 leading-relaxed">
+                        {sc.description}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Mode Selector for User Study */}
           <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
             <div className="flex items-center gap-2 text-white font-semibold text-sm">
               <Settings2 className="w-4 h-4 text-indigo-400" />
-              <span>Chế độ phản hồi (Thử nghiệm User Study)</span>
+              <span>2. Chế độ phản hồi (Thử nghiệm User Study)</span>
             </div>
 
             <div className="grid grid-cols-1 gap-2.5">
@@ -135,7 +202,7 @@ export const SetupLobby: React.FC<SetupLobbyProps> = ({
                 onClick={() => onModeChange('B')}
                 className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${
                   selectedMode === 'B'
-                    ? 'bg-indigo-500/10 border-indigo-500 text-white shadow-sm'
+                    ? 'bg-indigo-500/10 border-indigo-500 text-white shadow-sm ring-1 ring-indigo-500/50'
                     : 'bg-slate-950/40 border-slate-800 text-slate-400 hover:border-slate-700'
                 }`}
               >
@@ -160,7 +227,7 @@ export const SetupLobby: React.FC<SetupLobbyProps> = ({
                 onClick={() => onModeChange('A')}
                 className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${
                   selectedMode === 'A'
-                    ? 'bg-indigo-500/10 border-indigo-500 text-white shadow-sm'
+                    ? 'bg-indigo-500/10 border-indigo-500 text-white shadow-sm ring-1 ring-indigo-500/50'
                     : 'bg-slate-950/40 border-slate-800 text-slate-400 hover:border-slate-700'
                 }`}
               >
@@ -185,14 +252,27 @@ export const SetupLobby: React.FC<SetupLobbyProps> = ({
 
           {/* Question Bank Preview */}
           <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
-            <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-              Kịch bản ({questions.length} câu hỏi phỏng vấn)
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-slate-400 uppercase tracking-wider">
+                3. Ngân hàng câu hỏi ({questions.length} câu)
+              </span>
+              <span className="text-[11px] text-indigo-400 font-medium">
+                {selectedScenario === 'ai_intern' ? 'Kịch bản AI Intern' : 'Kịch bản General HR'}
+              </span>
             </div>
-            <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
+            <div className="space-y-2.5 max-h-56 overflow-y-auto pr-1">
               {questions.map((q, idx) => (
-                <div key={q.id} className="p-2.5 rounded-lg bg-slate-950/60 border border-slate-800/80 text-xs">
-                  <span className="font-semibold text-indigo-400">Câu {idx + 1}: </span>
-                  <span className="text-slate-300">{q.text}</span>
+                <div key={q.id} className="p-3 rounded-xl bg-slate-950/60 border border-slate-800/80 text-xs space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-indigo-400">Câu {idx + 1} • {q.category}</span>
+                    {q.topic && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-300 border border-indigo-500/20 font-medium shrink-0">
+                        {q.topic}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-slate-200 font-medium leading-relaxed">{q.text}</div>
+                  <div className="text-[11px] text-slate-400 italic pt-0.5">💡 Gợi ý: {q.hint}</div>
                 </div>
               ))}
             </div>

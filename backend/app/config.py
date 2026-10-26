@@ -41,5 +41,9 @@ class Settings(BaseModel):
     alert_period_seconds: float = 300.0  # 5 minutes
     alert_display_seconds: float = 3.0
 
+    # LLM Settings
+    gemini_api_key: str = os.getenv("GEMINI_API_KEY", "")
+    llm_model: str = os.getenv("LLM_MODEL", "gemini-3.8-flash")
+
 
 settings = Settings()

@@ -37,6 +37,8 @@ services:
       - TARGET_WPM_MAX=165.0
       - COOLDOWN_SECONDS=15.0
       - MAX_ALERTS_PER_PERIOD=3
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - LLM_MODEL=${LLM_MODEL:-gemini-3.8-flash}
     depends_on:
       - model-service
     restart: unless-stopped

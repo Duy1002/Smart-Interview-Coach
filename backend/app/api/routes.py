@@ -1,8 +1,15 @@
 """REST API routes for Smart Interview Coach."""
 
-from fastapi import APIRouter
+from typing import Optional
+from pydantic import BaseModel
+from fastapi import APIRouter, HTTPException, Query
 from app.config import settings
-from app.core.questions import get_all_questions
+from app.core.questions import (
+    get_all_questions,
+    get_all_scenarios,
+    get_scenario_by_id,
+    get_questions_by_scenario,
+)
 from app.services.stt_client import STTClient
 
 router = APIRouter()
@@ -19,10 +26,33 @@ async def health_check():
     }
 
 
-@router.get("/api/questions")
-def list_questions():
+@router.get("/api/scenarios")
+def list_scenarios():
+    """List all available interview scenarios."""
     return {
-        "questions": get_all_questions()
+        "scenarios": get_all_scenarios()
+    }
+
+
+@router.get("/api/scenarios/{scenario_id}")
+def get_scenario(scenario_id: str):
+    """Get details and question list of a specific scenario."""
+    scenario = get_scenario_by_id(scenario_id)
+    if not scenario:
+        raise HTTPException(status_code=404, detail="Scenario not found")
+    return scenario
+
+
+@router.get("/api/questions")
+def list_questions(scenario: Optional[str] = Query(None, description="Scenario ID (e.g. ai_intern, general_hr)")):
+    """Return questions for a specific scenario or default scenario."""
+    if scenario:
+        questions = get_questions_by_scenario(scenario)
+    else:
+        questions = get_all_questions()
+    return {
+        "scenario": scenario or "ai_intern",
+        "questions": questions
     }
 
 
@@ -35,3 +65,27 @@ def get_system_config():
         "max_alerts_per_period": settings.max_alerts_per_period,
         "deviation_trigger_sec": settings.deviation_trigger_sec,
     }
+
+
+class FollowupRequest(BaseModel):
+    current_question: str
+    candidate_answer: str
+    scenario: Optional[str] = "ai_intern"
+    api_key: Optional[str] = None
+
+
+@router.post("/api/generate-followup")
+async def generate_followup(payload: FollowupRequest):
+    """
+    Generate an in-depth follow-up question based on candidate's spoken response
+    using Google Gemini or contextual fallback heuristics.
+    """
+    from app.services.llm_coach import llm_coach
+    
+    result = await llm_coach.generate_followup(
+        current_question=payload.current_question,
+        candidate_answer=payload.candidate_answer,
+        scenario=payload.scenario or "ai_intern",
+        custom_api_key=payload.api_key or "",
+    )
+    return result

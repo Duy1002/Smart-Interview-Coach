@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronRight, Clock, HelpCircle, StopCircle, UserCheck, Video } from 'lucide-react';
+import { Bot, ChevronRight, Clock, HelpCircle, Sparkles, StopCircle, UserCheck, Video } from 'lucide-react';
 import { Question, RealtimeAlert, SessionMode, SpeechSegment } from '../types';
 import { AudioVisualizer } from './AudioVisualizer';
 import { CalmAlertToast } from './CalmAlertToast';
@@ -7,6 +7,7 @@ import { CalmAlertToast } from './CalmAlertToast';
 interface LiveSessionProps {
   questions: Question[];
   mode: SessionMode;
+  scenario?: string;
   audioLevel: number;
   activeAlert: RealtimeAlert | null;
   transcripts: SpeechSegment[];
@@ -24,6 +25,7 @@ interface LiveSessionProps {
 export const LiveSession: React.FC<LiveSessionProps> = ({
   questions,
   mode,
+  scenario = 'ai_intern',
   audioLevel,
   activeAlert,
   transcripts,
@@ -41,6 +43,17 @@ export const LiveSession: React.FC<LiveSessionProps> = ({
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
   const [currentQuestionIdx, setCurrentQuestionIdx] = useState(0);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [followupQuestion, setFollowupQuestion] = useState<string | null>(null);
+  const [isLoadingFollowup, setIsLoadingFollowup] = useState(false);
+  const [followupSource, setFollowupSource] = useState<string | null>(null);
+  const [followupError, setFollowupError] = useState<string | null>(null);
+
+  // Reset followup question whenever moving to next question
+  useEffect(() => {
+    setFollowupQuestion(null);
+    setFollowupError(null);
+    setFollowupSource(null);
+  }, [currentQuestionIdx]);
 
   // Timer
   useEffect(() => {
@@ -84,6 +97,44 @@ export const LiveSession: React.FC<LiveSessionProps> = ({
     const m = Math.floor(secs / 60);
     const s = secs % 60;
     return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+  };
+
+  const handleRequestFollowup = async () => {
+    const fullTranscript = transcripts.map((t) => t.transcript).join(' ').trim();
+    if (!fullTranscript || fullTranscript.split(/\s+/).length < 3) {
+      setFollowupError('Vui lòng trả lời ít nhất vài câu qua micro trước khi yêu cầu câu hỏi đào sâu từ AI.');
+      return;
+    }
+
+    setIsLoadingFollowup(true);
+    setFollowupError(null);
+    try {
+      const res = await fetch('http://localhost:8000/api/generate-followup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          current_question: currentQ.text,
+          candidate_answer: fullTranscript,
+          scenario: scenario || 'ai_intern',
+        }),
+      });
+      const data = await res.json();
+      if (data.followup_question) {
+        setFollowupQuestion(data.followup_question);
+        let modelLabel = data.model ? data.model.replace('models/', '') : (data.source === 'gemini' ? 'Gemini Flash' : 'AI Assistant');
+        if (data.model === 'rule_engine' || data.source === 'smart_fallback') {
+          modelLabel = 'rule_engine (fallback)';
+        }
+        setFollowupSource(modelLabel);
+      } else {
+        setFollowupError('Không thể tạo câu hỏi đào sâu lúc này. Vui lòng thử lại.');
+      }
+    } catch (err) {
+      console.error('Error generating follow-up:', err);
+      setFollowupError('Lỗi kết nối tới máy chủ AI.');
+    } finally {
+      setIsLoadingFollowup(false);
+    }
   };
 
   return (
@@ -142,26 +193,81 @@ export const LiveSession: React.FC<LiveSessionProps> = ({
               </div>
             )}
 
-            <div className="pt-2 flex justify-end">
-              {currentQuestionIdx < questions.length - 1 ? (
-                <button
-                  type="button"
-                  onClick={() => setCurrentQuestionIdx((p) => p + 1)}
-                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold flex items-center gap-1.5 transition-all"
-                >
-                  <span>Câu hỏi kế tiếp</span>
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={onFinish}
-                  className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-md shadow-emerald-600/20 flex items-center gap-1.5 transition-all"
-                >
-                  <StopCircle className="w-4 h-4" />
-                  <span>Hoàn thành & Xem báo cáo</span>
-                </button>
-              )}
+            {/* AI Follow-up Feedback Section */}
+            {isLoadingFollowup && (
+              <div className="p-3.5 rounded-xl bg-indigo-950/40 border border-indigo-500/30 flex items-center gap-3 text-xs text-indigo-300 animate-pulse">
+                <Bot className="w-4 h-4 animate-spin text-indigo-400 shrink-0" />
+                <span>Trợ lý AI đang phân tích câu trả lời của bạn để đặt câu hỏi đào sâu...</span>
+              </div>
+            )}
+
+            {followupError && (
+              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-300">
+                ⚠️ {followupError}
+              </div>
+            )}
+
+            {followupQuestion && (
+              <div className="p-4 rounded-xl bg-gradient-to-br from-indigo-950/70 via-slate-900/90 to-purple-950/60 border border-indigo-500/40 space-y-2 shadow-lg">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-bold text-indigo-300 flex items-center gap-1.5 uppercase tracking-wider">
+                    <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
+                    Câu hỏi chuyên sâu từ AI phỏng vấn (Follow-up)
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                      followupSource?.includes('fallback') || followupSource?.includes('rule_engine')
+                        ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                        : 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30'
+                    }`}
+                  >
+                    {followupSource || 'Gemini Flash'}
+                  </span>
+                </div>
+                <div className="text-slate-100 font-bold text-base leading-relaxed">
+                  "{followupQuestion}"
+                </div>
+                <div className="text-[11px] text-slate-400 italic">
+                  {followupSource?.includes('fallback')
+                    ? '⚡ Kích hoạt từ bộ quy tắc chuyên gia dự phòng (do lượt gọi API tạm thời quá tải).'
+                    : '💡 Bạn hãy tiếp tục nói qua micro để trả lời câu hỏi chuyên sâu này.'}
+                </div>
+              </div>
+            )}
+
+            {/* Action Buttons */}
+            <div className="pt-3 flex items-center justify-between border-t border-slate-800/80 gap-3 flex-wrap">
+              <button
+                type="button"
+                onClick={handleRequestFollowup}
+                disabled={isLoadingFollowup}
+                className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-indigo-600/20 via-purple-600/20 to-indigo-600/20 hover:from-indigo-600/30 hover:to-purple-600/30 text-indigo-300 border border-indigo-500/30 text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm disabled:opacity-50"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
+                <span>{isLoadingFollowup ? 'AI đang suy nghĩ...' : 'Hỏi câu hỏi đào sâu (AI Follow-up)'}</span>
+              </button>
+
+              <div className="flex items-center gap-2 ml-auto">
+                {currentQuestionIdx < questions.length - 1 ? (
+                  <button
+                    type="button"
+                    onClick={() => setCurrentQuestionIdx((p) => p + 1)}
+                    className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold flex items-center gap-1.5 transition-all"
+                  >
+                    <span>Câu hỏi kế tiếp</span>
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onFinish}
+                    className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-md shadow-emerald-600/20 flex items-center gap-1.5 transition-all"
+                  >
+                    <StopCircle className="w-4 h-4" />
+                    <span>Hoàn thành & Xem báo cáo</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
