@@ -222,3 +222,6 @@ __marimo__/
 # Agents / IDE configs
 .agents/
 
+# Node.js dependencies (install with npm ci from package-lock.json)
+node_modules/
+

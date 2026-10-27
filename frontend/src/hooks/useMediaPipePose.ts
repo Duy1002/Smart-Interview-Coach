@@ -1,4 +1,4 @@
-import { useRef, useState, useCallback, useEffect } from 'react';
+﻿import { useRef, useState, useCallback, useEffect } from 'react';
 import { FilesetResolver, FaceLandmarker } from '@mediapipe/tasks-vision';
 
 interface VisionMetric {
@@ -12,6 +12,7 @@ interface VisionMetric {
 
 export function useMediaPipePose(onMetric?: (m: VisionMetric) => void) {
   const [isReady, setIsReady] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [faceDetected, setFaceDetected] = useState(false);
   const [currentPose, setCurrentPose] = useState({ yaw: 0, pitch: 0, roll: 0 });
   const [neutralPose, setNeutralPose] = useState<{ yaw: number; pitch: number; roll: number } | null>(null);
@@ -58,6 +59,7 @@ export function useMediaPipePose(onMetric?: (m: VisionMetric) => void) {
         if (!active) return;
         landmarkerRef.current = landmarker;
         setIsReady(true);
+        setLoadError(null);
       } catch (err) {
         console.warn('Failed to load FaceLandmarker GPU delegate, retrying with CPU...', err);
         try {
@@ -76,8 +78,10 @@ export function useMediaPipePose(onMetric?: (m: VisionMetric) => void) {
           if (!active) return;
           landmarkerRef.current = landmarker;
           setIsReady(true);
+        setLoadError(null);
         } catch (e) {
           console.error('Failed to initialize FaceLandmarker completely:', e);
+          setLoadError('Không tải được mô hình phân tích khuôn mặt. Phiên vẫn có thể chạy, nhưng chỉ số hướng mặt sẽ không khả dụng.');
         }
       }
     }
@@ -243,6 +247,7 @@ export function useMediaPipePose(onMetric?: (m: VisionMetric) => void) {
 
   return {
     isReady,
+    loadError,
     faceDetected,
     currentPose,
     neutralPose,
@@ -253,3 +258,6 @@ export function useMediaPipePose(onMetric?: (m: VisionMetric) => void) {
     stopTracking,
   };
 }
+
+
+

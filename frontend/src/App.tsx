@@ -1,197 +1,307 @@
-import React, { useState, useEffect, useCallback } from 'react';
+﻿import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Sparkles, ArrowLeft } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Question, ScenarioSummary, SessionMode, SessionSummary } from './types';
 import { SetupLobby } from './components/SetupLobby';
 import { LiveSession } from './components/LiveSession';
 import { Dashboard } from './components/Dashboard';
+import { ReportStatus } from './components/ReportStatus';
+import { AnimatedParticleBackground } from './components/AnimatedParticleBackground';
+import { WelcomeLanding } from './components/WelcomeLanding';
 import { useInterviewSession } from './hooks/useInterviewSession';
 import { useAudioRecorder } from './hooks/useAudioRecorder';
 import { useMediaPipePose } from './hooks/useMediaPipePose';
+import { fetchQuestions, fetchScenarios } from './services/api';
 
-const FALLBACK_QUESTIONS: Question[] = [
-  {
-    id: 'ai_q1',
-    category: 'General / Introduction',
-    topic: 'Giới thiệu bản thân & Định hướng AI',
-    text: 'Bạn hãy giới thiệu ngắn gọn về bản thân, các dự án AI/ML tiêu biểu bạn từng thực hiện và lý do bạn muốn ứng tuyển vị trí AI Intern?',
-    hint: 'Nêu ngắn gọn nền tảng toán/lập trình (Python, PyTorch), 1-2 dự án nổi bật và hướng nghiên cứu quan tâm (CV, NLP, LLM, RecSys).',
-  },
-  {
-    id: 'ai_q2',
-    category: 'Core ML / Model Training',
-    topic: 'Overfitting & Underfitting',
-    text: 'Trong Machine Learning, bạn hiểu thế nào là hiện tượng Overfitting và Underfitting? Khi mô hình của bạn bị Overfitting trên tập Train nhưng kết quả kém trên tập Validation, bạn sẽ áp dụng những kỹ thuật nào để khắc phục?',
-    hint: 'Nêu bản chất Overfitting (High Variance), Underfitting (High Bias). Giải pháp: Regularization, Dropout, Data Augmentation, Early Stopping...',
-  },
-  {
-    id: 'ai_q3',
-    category: 'Core ML / Model Diagnostics',
-    topic: 'Bias-Variance Tradeoff',
-    text: 'Bạn hãy giải thích khái niệm Đánh đổi Giữa Độ lệch và Phương sai (Bias-Variance Tradeoff). Mối quan hệ giữa chúng ảnh hưởng như thế nào đến khả năng tổng quát hóa (generalization) của một mô hình học máy?',
-    hint: 'Bias: sai số mô hình đơn giản. Variance: nhạy cảm với dữ liệu huấn luyện. Điểm cân bằng tối ưu hóa Total Expected Error.',
-  },
-];
+type LoadState = 'loading' | 'ready' | 'empty' | 'error';
+type Screen = 'welcome' | 'setup' | 'session' | 'report-loading' | 'report-error' | 'dashboard';
 
 export function App() {
-  const [currentStep, setCurrentStep] = useState<'lobby' | 'session' | 'dashboard'>('lobby');
+  const [currentStep, setCurrentStep] = useState<Screen>('welcome');
+  const reduceMotion = useReducedMotion();
   const [selectedMode, setSelectedMode] = useState<SessionMode>('B');
-  const [selectedScenario, setSelectedScenario] = useState<string>('ai_intern');
+  const [selectedScenario, setSelectedScenario] = useState('ai_intern');
   const [scenarios, setScenarios] = useState<ScenarioSummary[]>([]);
-  const [questions, setQuestions] = useState<Question[]>(FALLBACK_QUESTIONS);
+  const [questions, setQuestions] = useState<Question[]>([]);
+  const [scenarioState, setScenarioState] = useState<LoadState>('loading');
+  const [questionState, setQuestionState] = useState<LoadState>('loading');
+  const [scenarioError, setScenarioError] = useState<string | null>(null);
+  const [questionError, setQuestionError] = useState<string | null>(null);
+  const [scenarioRetry, setScenarioRetry] = useState(0);
+  const [questionRetry, setQuestionRetry] = useState(0);
+  const [startError, setStartError] = useState<string | null>(null);
   const [completedSummary, setCompletedSummary] = useState<SessionSummary | null>(null);
+  const [completedHasVisionData, setCompletedHasVisionData] = useState(false);
+  const visionMetricCountRef = useRef(0);
+  const [reportMessage, setReportMessage] = useState<string | null>(null);
+  const reportTimerRef = useRef<number | null>(null);
+  const currentStepRef = useRef(currentStep);
+  const completedSummaryRef = useRef(completedSummary);
+  currentStepRef.current = currentStep;
+  completedSummaryRef.current = completedSummary;
 
-  // Fetch available scenarios from Backend REST API
+  const navigateToSetup = () => setCurrentStep('setup');
+  const navigateHome = () => setCurrentStep('welcome');
+  const navigatePracticeAgain = () => {
+    setStartError(null);
+    navigateToSetup();
+  };
+
   useEffect(() => {
-    fetch('http://localhost:8000/api/scenarios')
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.scenarios && data.scenarios.length > 0) {
-          setScenarios(data.scenarios);
-        }
-      })
-      .catch(() => {
-        console.log('Using default scenarios');
-      });
+    window.history.replaceState({ screen: 'welcome' }, '', '#welcome');
+    const handleHistoryBack = () => {
+      const previous = window.history.state?.screen as Screen | undefined;
+      if (currentStepRef.current === 'session') {
+        window.history.pushState({ screen: 'session' }, '', '#session');
+        return;
+      }
+      if (previous === 'session') {
+        window.history.replaceState({ screen: 'setup' }, '', '#setup');
+        setCurrentStep('setup');
+        return;
+      }
+      if (previous === 'report-loading' && completedSummaryRef.current) {
+        window.history.replaceState({ screen: 'dashboard' }, '', '#dashboard');
+        return;
+      }
+      setCurrentStep(previous && previous !== 'report-loading' ? previous : 'welcome');
+    };
+    window.addEventListener('popstate', handleHistoryBack);
+    return () => window.removeEventListener('popstate', handleHistoryBack);
   }, []);
 
-  // Fetch questions whenever scenario changes
   useEffect(() => {
-    fetch(`http://localhost:8000/api/questions?scenario=${selectedScenario}`)
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.questions && data.questions.length > 0) {
-          setQuestions(data.questions);
-        }
+    if (window.history.state?.screen !== currentStep) {
+      window.history.pushState({ screen: currentStep }, '', `#${currentStep}`);
+    }
+    window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+  }, [currentStep, reduceMotion]);
+
+  useEffect(() => {
+    const handleScreenKeys = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (document.querySelector('[role="dialog"], dialog[open]')) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && target.closest(
+        'input, textarea, select, summary, [tabindex]:not([tabindex="-1"]), [contenteditable]:not([contenteditable="false"]), button, a, video, audio, [role="button"], [role="radio"], [role="option"], [role="slider"], [role="switch"], [role="tab"], [role="combobox"], [role="listbox"], [role="menuitem"], [data-no-screen-navigation]'
+      )) return;
+
+      if (event.key === 'ArrowRight' && currentStep === 'welcome') {
+        event.preventDefault();
+        navigateToSetup();
+      } else if (event.key === 'ArrowLeft' && currentStep === 'setup') {
+        event.preventDefault();
+        navigateHome();
+      }
+    };
+    window.addEventListener('keydown', handleScreenKeys);
+    return () => window.removeEventListener('keydown', handleScreenKeys);
+  }, [currentStep]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setScenarioState('loading');
+    setScenarioError(null);
+    fetchScenarios(controller.signal)
+      .then((items) => {
+        setScenarios(items);
+        setScenarioState(items.length ? 'ready' : 'empty');
+        if (items.length) setSelectedScenario((current) => items.some((item) => item.id === current) ? current : items[0].id);
       })
-      .catch(() => {
-        console.log('Using fallback local question bank');
+      .catch((error: Error) => {
+        if (controller.signal.aborted) return;
+        setScenarios([]);
+        setScenarioState('error');
+        setScenarioError(error.message || 'Không tải được danh sách kịch bản.');
       });
-  }, [selectedScenario]);
+    return () => controller.abort();
+  }, [scenarioRetry]);
 
-  // 1. WebSocket Interview Session
-  const {
-    isInSession,
-    activeAlert,
-    transcripts,
-    sessionSummary,
-    startSession,
-    sendAudioChunk,
-    sendVisionMetric,
-    stopSession,
-  } = useInterviewSession({
-    onSummaryReceived: (summary) => {
-      setCompletedSummary(summary);
-      setCurrentStep('dashboard');
-    },
-  });
+  useEffect(() => {
+    if (scenarioState === 'loading') { setQuestions([]); setQuestionState('loading'); return; }
+    if (scenarioState === 'empty') { setQuestions([]); setQuestionState('empty'); setQuestionError(null); return; }
+    if (scenarioState === 'error') { setQuestions([]); setQuestionState('error'); setQuestionError('Cần kết nối API và tải kịch bản trước khi lấy câu hỏi.'); return; }
+    if (!selectedScenario) {
+      setQuestions([]);
+      setQuestionState('error');
+      setQuestionError('Hãy chọn một kịch bản trước.');
+      return;
+    }
+    const controller = new AbortController();
+    setQuestionState('loading');
+    setQuestionError(null);
+    fetchQuestions(selectedScenario, controller.signal)
+      .then((items) => {
+        setQuestions(items);
+        setQuestionState(items.length ? 'ready' : 'empty');
+      })
+      .catch((error: Error) => {
+        if (controller.signal.aborted) return;
+        setQuestions([]);
+        setQuestionState('error');
+        setQuestionError(error.message || 'Không tải được câu hỏi.');
+      });
+    return () => controller.abort();
+  }, [selectedScenario, questionRetry, scenarioState]);
 
-  // 2. Audio Recorder
-  const handlePcmChunk = useCallback(
-    (pcm: ArrayBuffer) => {
-      if (currentStep === 'session') {
-        sendAudioChunk(pcm);
-      }
-    },
-    [currentStep, sendAudioChunk]
-  );
-
-  const { isRecording, audioLevel, startRecording, stopRecording } = useAudioRecorder(handlePcmChunk);
-
-  // 3. Vision MediaPipe Tracking
-  const handleVisionMetric = useCallback(
-    (metric: { yaw: number; pitch: number; is_deviated: boolean; face_detected: boolean }) => {
-      if (currentStep === 'session') {
-        sendVisionMetric(metric);
-      }
-    },
-    [currentStep, sendVisionMetric]
-  );
+  const onSummary = useCallback((summary: SessionSummary) => {
+    if (reportTimerRef.current) window.clearTimeout(reportTimerRef.current);
+    setReportMessage(null);
+    setCompletedSummary(summary);
+    setCompletedHasVisionData(visionMetricCountRef.current > 0);
+    setCurrentStep('dashboard');
+  }, []);
 
   const {
-    isReady: isMediaPipeReady,
-    faceDetected,
-    currentPose,
-    neutralPose,
-    deviationSeconds,
-    calibrateNeutral,
-    resetNeutral,
-    startTracking,
-    stopTracking,
+    isConnected, isInSession, connectionStatus, connectionError, activeAlert, alertsEnabled, setAlertsEnabled,
+    transcripts, startSession, sendAudioChunk, sendVisionMetric, stopSession, reconnect,
+  } = useInterviewSession({ onSummaryReceived: onSummary });
+
+  const handlePcmChunk = useCallback((pcm: ArrayBuffer) => {
+    if (currentStep === 'session') sendAudioChunk(pcm);
+  }, [currentStep, sendAudioChunk]);
+  const { audioLevel, startRecording, stopRecording } = useAudioRecorder(handlePcmChunk);
+  const handleVisionMetric = useCallback((metric: { yaw: number; pitch: number; is_deviated: boolean; face_detected: boolean }) => {
+    if (currentStep === 'session' && isConnected && isInSession) {
+      visionMetricCountRef.current += 1;
+      sendVisionMetric(metric);
+    }
+  }, [currentStep, isConnected, isInSession, sendVisionMetric]);
+  const {
+    isReady: isMediaPipeReady, loadError: visionError, faceDetected, currentPose, neutralPose, deviationSeconds,
+    calibrateNeutral, resetNeutral, startTracking, stopTracking,
   } = useMediaPipePose(handleVisionMetric);
 
-  // Start interview session handler
+  useEffect(() => {
+    if (currentStep === 'session' && !isConnected) {
+      stopRecording();
+      stopTracking();
+    }
+  }, [currentStep, isConnected, stopRecording, stopTracking]);
+
+  useEffect(() => () => {
+    if (reportTimerRef.current) window.clearTimeout(reportTimerRef.current);
+  }, []);
+
   const handleStartInterview = async () => {
+    setStartError(null);
     try {
       await startRecording();
-      startSession(selectedMode);
+      const started = await startSession(selectedMode);
+      if (!started) throw new Error('Backend chưa xác nhận bắt đầu phiên. Hãy kiểm tra kết nối rồi thử lại.');
+      if (reportTimerRef.current) window.clearTimeout(reportTimerRef.current);
+      visionMetricCountRef.current = 0;
+      setCompletedHasVisionData(false);
+      setCompletedSummary(null);
       setCurrentStep('session');
-    } catch (err) {
-      alert('Vui lòng cấp quyền truy cập Micro và Webcam để bắt đầu!');
+    } catch (error) {
+      stopRecording();
+      setStartError(error instanceof Error ? error.message : 'Không bắt đầu được phiên.');
     }
   };
 
-  // Stop interview session handler
   const handleFinishInterview = () => {
     stopRecording();
     stopTracking();
+    if (!isConnected) {
+      setReportMessage('Kết nối backend đã mất trước khi có thể gửi yêu cầu tổng kết.');
+      setCurrentStep('report-error');
+      return;
+    }
+    setCurrentStep('report-loading');
     stopSession();
+    if (reportTimerRef.current) window.clearTimeout(reportTimerRef.current);
+    reportTimerRef.current = window.setTimeout(() => {
+      setReportMessage('Đã hết thời gian chờ session_summary từ backend.');
+      setCurrentStep((step) => step === 'report-loading' ? 'report-error' : step);
+    }, 12000);
   };
 
-  // Reset to practice a new session
-  const handleResetSession = () => {
-    setCompletedSummary(null);
-    setCurrentStep('lobby');
+  const handleRetryReport = () => {
+    if (!isConnected || !isInSession) return;
+    setReportMessage(null);
+    setCurrentStep('report-loading');
+    stopSession();
+    if (reportTimerRef.current) window.clearTimeout(reportTimerRef.current);
+    reportTimerRef.current = window.setTimeout(() => {
+      setReportMessage('Backend vẫn chưa gửi session_summary.');
+      setCurrentStep((step) => step === 'report-loading' ? 'report-error' : step);
+    }, 12000);
+  };
+  const handleReturnToSetup = () => {
+    if (reportTimerRef.current) window.clearTimeout(reportTimerRef.current);
+    setReportMessage(null);
+    setStartError(null);
+    setCurrentStep('setup');
+  };
+
+  const routeMotion = {
+    initial: { opacity: reduceMotion ? 1 : 0, x: reduceMotion ? 0 : 18 },
+    animate: { opacity: 1, x: 0 },
+    exit: { opacity: reduceMotion ? 1 : 0, x: reduceMotion ? 0 : -14 },
+    transition: { duration: reduceMotion ? 0 : currentStep === 'session' ? 0.24 : 0.32, ease: [0.22, 1, 0.36, 1] as [number, number, number, number] },
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col justify-between">
-      <main className="flex-1 py-4">
-        {currentStep === 'lobby' && (
-          <SetupLobby
-            questions={questions}
-            selectedMode={selectedMode}
-            onModeChange={setSelectedMode}
-            scenarios={scenarios}
-            selectedScenario={selectedScenario}
-            onScenarioChange={setSelectedScenario}
-            onStart={handleStartInterview}
-            isMediaPipeReady={isMediaPipeReady}
-            calibrateNeutral={calibrateNeutral}
-            neutralCalibrated={neutralPose !== null}
-            audioLevel={audioLevel}
-          />
-        )}
-
-        {currentStep === 'session' && (
-          <LiveSession
-            questions={questions}
-            mode={selectedMode}
-            scenario={selectedScenario}
-            audioLevel={audioLevel}
-            activeAlert={activeAlert}
-            transcripts={transcripts}
-            currentPose={currentPose}
-            faceDetected={faceDetected}
-            deviationSeconds={deviationSeconds}
-            neutralCalibrated={neutralPose !== null}
-            calibrateNeutral={calibrateNeutral}
-            resetNeutral={resetNeutral}
-            startVideoTracking={startTracking}
-            stopVideoTracking={stopTracking}
-            onFinish={handleFinishInterview}
-          />
-        )}
-
-        {currentStep === 'dashboard' && completedSummary && (
-          <Dashboard summary={completedSummary} onReset={handleResetSession} />
-        )}
+    <div className="app-shell min-h-screen flex flex-col">
+      <AnimatedParticleBackground variant={currentStep === 'session' ? 'session' : currentStep === 'dashboard' || currentStep.startsWith('report-') ? 'report' : 'lobby'} />
+      <header className="app-topbar">
+        <a className="brand-mark" href="#welcome" onClick={(event) => { event.preventDefault(); if (currentStep !== 'session') navigateHome(); }} aria-label="Smart Interview Coach, trang chủ"><span className="brand-icon"><Sparkles size={17} /></span><span>SMART<span className="brand-light"> INTERVIEW COACH</span></span></a>
+        <div className="topbar-meta"><span className="status-dot" /> PHÒNG LUYỆN PHỎNG VẤN AI</div>
+      </header>
+      <main id="home" className="app-main flex-1">
+        <AnimatePresence mode="wait" initial={false}>
+          {currentStep === 'welcome' && <motion.div key="welcome" className="route-screen" {...routeMotion}>
+            <WelcomeLanding onContinue={navigateToSetup} hasReport={completedSummary !== null} onViewReport={() => setCurrentStep('dashboard')} />
+          </motion.div>}
+          {currentStep === 'setup' && <motion.div key="setup" className="route-screen" {...routeMotion}>
+            <SetupLobby
+              questions={questions} selectedMode={selectedMode} onModeChange={setSelectedMode}
+              scenarios={scenarios} selectedScenario={selectedScenario} onScenarioChange={setSelectedScenario}
+              onStart={handleStartInterview} isMediaPipeReady={isMediaPipeReady} visionError={visionError} calibrateNeutral={calibrateNeutral}
+              neutralCalibrated={neutralPose !== null} audioLevel={audioLevel} faceDetected={faceDetected}
+              startVideoTracking={startTracking} stopVideoTracking={stopTracking} scenarioState={scenarioState}
+              questionState={questionState} scenarioError={scenarioError} questionError={questionError}
+              onRetryScenarios={() => setScenarioRetry((value) => value + 1)}
+              onRetryQuestions={() => setQuestionRetry((value) => value + 1)} startError={startError}
+              canStart={scenarioState === 'ready' && questionState === 'ready' && scenarios.length > 0 && questions.length > 0 && connectionStatus === 'connected'}
+              connectionStatus={connectionStatus} onReconnect={reconnect}
+            />
+          </motion.div>}
+          {currentStep === 'session' && <motion.div key="session" className="route-screen" {...routeMotion}>
+            <LiveSession
+              questions={questions} mode={selectedMode} scenario={selectedScenario} audioLevel={audioLevel}
+              activeAlert={activeAlert} alertsEnabled={alertsEnabled} onAlertsEnabledChange={setAlertsEnabled}
+              transcripts={transcripts} currentPose={currentPose} faceDetected={faceDetected} visionReady={isMediaPipeReady} visionError={visionError}
+              deviationSeconds={deviationSeconds} neutralCalibrated={neutralPose !== null} calibrateNeutral={calibrateNeutral}
+              resetNeutral={resetNeutral} startVideoTracking={startTracking} stopVideoTracking={stopTracking}
+              onFinish={handleFinishInterview} onReturnToSetup={handleReturnToSetup}
+              connectionStatus={connectionStatus} isConnected={isConnected} connectionError={connectionError} onReconnect={reconnect}
+            />
+          </motion.div>}
+          {currentStep === 'report-loading' && <motion.div key="report-loading" className="route-screen" {...routeMotion}><ReportStatus state="loading" onReturn={handleReturnToSetup} /></motion.div>}
+          {currentStep === 'report-error' && <motion.div key="report-error" className="route-screen" {...routeMotion}><ReportStatus state="error" message={reportMessage} canRetry={isConnected && isInSession} onRetry={handleRetryReport} onReturn={handleReturnToSetup} /></motion.div>}
+          {currentStep === 'dashboard' && completedSummary && <motion.div key="dashboard" className="route-screen" {...routeMotion}><Dashboard summary={completedSummary} hasVisionData={completedHasVisionData} onPracticeAgain={navigatePracticeAgain} onHome={navigateHome} /></motion.div>}
+        </AnimatePresence>
       </main>
-
-      {/* Footer */}
-      <footer className="py-4 border-t border-slate-900 text-center text-xs text-slate-500">
-        Smart Interview Coach • BTL Tương tác người - máy • Nhóm 11
-      </footer>
+      {currentStep === 'setup' && <button
+        type="button"
+        className="screen-nav-arrow screen-nav-arrow--left"
+        onClick={navigateHome}
+        aria-label="Quay lại trang giới thiệu"
+        title="Quay lại trang giới thiệu (←)"
+      ><ArrowLeft size={22} aria-hidden="true" /></button>}
+      <footer className="app-footer"><span>SMART INTERVIEW COACH</span><span>Webcam phân tích trên trình duyệt · Âm thanh gửi đến dịch vụ nhận dạng</span></footer>
     </div>
   );
 }
 
 export default App;
+
+
+
+
+
+
+
+

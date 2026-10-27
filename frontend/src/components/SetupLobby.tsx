@@ -1,295 +1,214 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Bot, Briefcase, Camera, Mic, Play, Settings2, ShieldCheck, Sparkles, UserCheck } from 'lucide-react';
+﻿import React, { useEffect, useRef, useState } from 'react';
+import { AlertCircle, ArrowRight, Bot, Camera, Check, LoaderCircle, Mic, RefreshCw, ShieldCheck, Sparkles, UserCheck, Video, Wifi } from 'lucide-react';
 import { Question, ScenarioSummary, SessionMode } from '../types';
+import type { ConnectionStatus } from '../hooks/useInterviewSession';
 import { AudioVisualizer } from './AudioVisualizer';
 
+type LoadState = 'loading' | 'ready' | 'empty' | 'error';
 interface SetupLobbyProps {
   questions: Question[];
   selectedMode: SessionMode;
   onModeChange: (mode: SessionMode) => void;
-  scenarios?: ScenarioSummary[];
-  selectedScenario?: string;
-  onScenarioChange?: (scenarioId: string) => void;
+  scenarios: ScenarioSummary[];
+  selectedScenario: string;
+  onScenarioChange: (scenarioId: string) => void;
   onStart: () => void;
   isMediaPipeReady: boolean;
+  visionError: string | null;
   calibrateNeutral: () => void;
   neutralCalibrated: boolean;
   audioLevel: number;
+  faceDetected: boolean;
+  startVideoTracking: (videoEl: HTMLVideoElement) => void;
+  stopVideoTracking: () => void;
+  scenarioState: LoadState;
+  questionState: LoadState;
+  scenarioError: string | null;
+  questionError: string | null;
+  onRetryScenarios: () => void;
+  onRetryQuestions: () => void;
+  startError: string | null;
+  canStart: boolean;
+  connectionStatus: ConnectionStatus;
+  onReconnect: () => Promise<boolean>;
 }
 
-export const SetupLobby: React.FC<SetupLobbyProps> = ({
-  questions,
-  selectedMode,
-  onModeChange,
-  scenarios = [],
-  selectedScenario = 'ai_intern',
-  onScenarioChange,
-  onStart,
-  isMediaPipeReady,
-  calibrateNeutral,
-  neutralCalibrated,
-  audioLevel,
-}) => {
+export const SetupLobby: React.FC<SetupLobbyProps> = (props) => {
+  const {
+    questions, selectedMode, onModeChange, scenarios, selectedScenario, onScenarioChange,
+    onStart, isMediaPipeReady, visionError, calibrateNeutral, neutralCalibrated, audioLevel,
+    scenarioState, questionState, scenarioError, questionError, onRetryScenarios,
+    onRetryQuestions, startError, canStart, faceDetected, startVideoTracking, stopVideoTracking,
+    connectionStatus, onReconnect,
+  } = props;
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [streamReady, setStreamReady] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [cameraRetry, setCameraRetry] = useState(0);
+  const [microphonePermission, setMicrophonePermission] = useState<'checking' | 'granted' | 'prompt' | 'denied' | 'unknown'>('checking');
 
   useEffect(() => {
-    let localStream: MediaStream | null = null;
-    navigator.mediaDevices
-      .getUserMedia({ video: { width: 640, height: 480 }, audio: false })
-      .then((stream) => {
-        localStream = stream;
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          videoRef.current.play();
-          setStreamReady(true);
-        }
+    let active = true;
+    let permission: PermissionStatus | null = null;
+    const updatePermission = () => {
+      if (!active || !permission) return;
+      setMicrophonePermission(permission.state === 'granted' ? 'granted' : permission.state === 'denied' ? 'denied' : 'prompt');
+    };
+    if (!navigator.permissions?.query) {
+      setMicrophonePermission('unknown');
+      return () => { active = false; };
+    }
+    navigator.permissions.query({ name: 'microphone' as PermissionName })
+      .then((result) => {
+        if (!active) return;
+        permission = result;
+        updatePermission();
+        permission.addEventListener('change', updatePermission);
       })
-      .catch((err) => {
-        console.error('Cannot access camera in lobby:', err);
-      });
-
+      .catch(() => { if (active) setMicrophonePermission('unknown'); });
     return () => {
-      if (localStream) {
-        localStream.getTracks().forEach((track) => track.stop());
-      }
+      active = false;
+      permission?.removeEventListener('change', updatePermission);
     };
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    let localStream: MediaStream | null = null;
+    setStreamReady(false);
+    setCameraError(null);
+    navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 }, audio: false })
+      .then((stream) => {
+        localStream = stream;
+        if (!active) { stream.getTracks().forEach((track) => track.stop()); return; }
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          void videoRef.current.play().catch(() => undefined);
+        }
+        setStreamReady(true);
+      })
+      .catch(() => {
+        if (active) setCameraError('Không truy cập được webcam. Hãy cấp quyền camera rồi thử lại.');
+      });
+    return () => {
+      active = false;
+      localStream?.getTracks().forEach((track) => track.stop());
+    };
+  }, [cameraRetry]);
+
+  useEffect(() => {
+    if (streamReady && isMediaPipeReady && videoRef.current) startVideoTracking(videoRef.current);
+    return () => stopVideoTracking();
+  }, [streamReady, isMediaPipeReady, startVideoTracking, stopVideoTracking]);
+
+  const selected = scenarios.find((scenario) => scenario.id === selectedScenario);
+  const resourceError = scenarioError || questionError;
+
   return (
-    <div className="max-w-5xl mx-auto px-4 py-8 space-y-8">
-      {/* Header */}
-      <div className="text-center space-y-2">
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 text-xs font-semibold uppercase tracking-wider">
-          Bài Tập Lớn - Tương tác người - máy (Nhóm 11)
+    <section className="lobby-page">
+      <header className="setup-heading reveal" aria-labelledby="setup-title">
+        <h1 id="setup-title">Chuẩn bị buổi luyện tập</h1>
+        <p>Chọn kịch bản, kiểm tra thiết bị và bắt đầu khi bạn sẵn sàng.</p>
+      </header>
+
+      <div className="readiness-strip reveal reveal-delay-1" aria-live="polite">
+        <div className={`readiness-item ${streamReady ? 'is-ready' : cameraError ? 'is-error' : ''}`}>
+          <span className="readiness-icon"><Camera size={15} /></span>
+          <span><strong>Webcam</strong><small>{streamReady ? 'Đã sẵn sàng' : cameraError ? 'Cần cấp quyền' : 'Đang kiểm tra'}</small></span>
+          {streamReady && <Check size={15} />}
         </div>
-        <h1 className="text-3xl md:text-4xl font-extrabold text-white tracking-tight">
-          Smart Interview Coach
-        </h1>
-        <p className="text-slate-400 text-sm md:text-base max-w-2xl mx-auto">
-          Hệ thống hỗ trợ luyện phỏng vấn đa phương thức (Webcam & Micro): Phân tích tốc độ nói WPM, từ đệm tiếng Việt và hướng mặt.
-        </p>
+        <div className={`readiness-item ${isMediaPipeReady ? 'is-ready' : ''}`}>
+          <span className="readiness-icon"><Video size={15} /></span>
+          <span><strong>Phân tích khuôn mặt</strong><small>{visionError ? 'Không khả dụng' : !isMediaPipeReady ? 'Đang tải mô hình' : faceDetected ? 'Đang theo dõi khuôn mặt' : 'Chưa thấy khuôn mặt'}</small></span>
+          {isMediaPipeReady ? <Check size={15} /> : visionError ? <AlertCircle size={15} /> : <LoaderCircle className="spin" size={15} />}
+        </div>
+        <div className="readiness-item">
+          <span className="readiness-icon"><Mic size={15} /></span>
+          <span><strong>Microphone</strong><small>{microphonePermission === 'checking' ? 'Đang kiểm tra quyền' : microphonePermission === 'granted' ? 'Đã cấp quyền' : microphonePermission === 'denied' ? 'Đang bị chặn quyền' : microphonePermission === 'prompt' ? 'Sẽ hỏi quyền khi bắt đầu' : 'Chưa thể kiểm tra quyền'}</small></span>
+          {microphonePermission === 'granted' && <Check size={15} />}
+          {microphonePermission === 'denied' && <AlertCircle size={15} />}
+        </div>
+        <div className={`readiness-item ${connectionStatus === 'connected' && scenarioState === 'ready' ? 'is-ready' : connectionStatus === 'error' || connectionStatus === 'disconnected' || scenarioState === 'error' ? 'is-error' : ''}`}>
+          <span className="readiness-icon"><Wifi size={15} /></span>
+          <span><strong>Kết nối hệ thống</strong><small>{scenarioState === 'ready' ? 'API sẵn sàng' : scenarioState === 'empty' ? 'API chưa có kịch bản' : scenarioState === 'loading' ? 'Đang kiểm tra API' : 'API chưa kết nối'} · {connectionStatus === 'connected' ? 'WebSocket sẵn sàng' : connectionStatus === 'connecting' ? 'Đang kết nối WebSocket' : connectionStatus === 'reconnecting' ? 'Đang thử kết nối lại' : 'WebSocket chưa kết nối'}</small></span>
+          {connectionStatus === 'connected' && scenarioState === 'ready' ? <Check size={15} /> : <button type="button" className="icon-button readiness-retry" onClick={() => void onReconnect()} disabled={connectionStatus === 'connecting' || connectionStatus === 'reconnecting'} aria-label="Thử kết nối WebSocket"><RefreshCw size={14} /></button>}
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-12 gap-8 items-start">
-        {/* Left Column: Camera Preview & Calibration */}
-        <div className="md:col-span-7 space-y-4">
-          <div className="relative rounded-2xl overflow-hidden bg-slate-900 border border-slate-800 shadow-xl aspect-video flex items-center justify-center">
-            <video
-              ref={videoRef}
-              muted
-              playsInline
-              className="w-full h-full object-cover transform -scale-x-100"
-            />
-            {!streamReady && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/80 text-slate-400 gap-2">
-                <Camera className="w-8 h-8 animate-pulse text-indigo-400" />
-                <span className="text-sm">Đang kết nối webcam...</span>
-              </div>
-            )}
-
-            {/* Overlay indicators */}
-            <div className="absolute top-3 left-3 flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-950/70 backdrop-blur-md border border-slate-700/60 text-xs">
-              <span className={`w-2 h-2 rounded-full ${streamReady ? 'bg-emerald-400' : 'bg-amber-400 animate-ping'}`} />
-              <span>{streamReady ? 'Camera sẵn sàng' : 'Chờ camera'}</span>
-            </div>
-
-            <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between gap-3 px-4 py-2 rounded-xl bg-slate-950/80 backdrop-blur-md border border-slate-700/60">
-              <div className="flex items-center gap-2 text-xs text-slate-300">
-                <Mic className="w-4 h-4 text-indigo-400" />
-                <span>Micro:</span>
-                <AudioVisualizer level={audioLevel} isRecording={true} />
-              </div>
-
-              <button
-                type="button"
-                onClick={calibrateNeutral}
-                disabled={!streamReady}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 ${
-                  neutralCalibrated
-                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                    : 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-md shadow-indigo-600/20'
-                }`}
-              >
-                <UserCheck className="w-3.5 h-3.5" />
-                {neutralCalibrated ? 'Đã lấy mốc trung tính' : 'Lấy mốc tư thế (C)'}
-              </button>
-            </div>
+      <div className="setup-grid">
+        <div className="setup-left-column">
+        <section className="surface-card scenario-panel reveal reveal-delay-2">
+          <div className="section-heading">
+            <div><span className="section-kicker">01 / KỊCH BẢN</span><h2>Chọn kịch bản</h2></div>
+            <span className="quiet-label">{scenarioState === 'ready' ? `${scenarios.length} lựa chọn` : 'REST · /api/scenarios'}</span>
           </div>
 
-          {/* Privacy Note */}
-          <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800/80 flex items-start gap-3 text-xs text-slate-400">
-            <ShieldCheck className="w-5 h-5 text-indigo-400 shrink-0 mt-0.5" />
-            <div>
-              <span className="font-semibold text-slate-300">Bảo mật & Quyền riêng tư: </span>
-              Dữ liệu hình ảnh và âm thanh được xử lý cục bộ thời gian thực. Hệ thống không lưu trữ video thô và không đánh giá tính cách hay năng lực tuyển dụng.
-            </div>
-          </div>
-        </div>
-
-        {/* Right Column: Settings & Question Selection */}
-        <div className="md:col-span-5 space-y-6">
-          {/* Scenario Selector */}
-          <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
-            <div className="flex items-center gap-2 text-white font-semibold text-sm">
-              <Briefcase className="w-4 h-4 text-indigo-400" />
-              <span>1. Chọn kịch bản phỏng vấn</span>
-            </div>
-
-            <div className="grid grid-cols-1 gap-2.5">
-              {(scenarios.length > 0 ? scenarios : [
-                {
-                  id: 'ai_intern',
-                  title: 'Thực tập sinh Trí tuệ Nhân tạo (AI/ML Intern)',
-                  description: 'Phỏng vấn kỹ thuật Machine Learning nền tảng (Overfitting, Bias/Variance, Metric phân loại) và kinh nghiệm giải quyết vấn đề mô hình thực tế.',
-                  target_role: 'AI / ML Engineer',
-                  icon: 'Bot',
-                  question_count: 6,
-                },
-                {
-                  id: 'general_hr',
-                  title: 'Phỏng vấn Nhân sự & Hành vi (General HR)',
-                  description: 'Đánh giá kỹ năng mềm, giải quyết xung đột nhóm, quản lý áp lực deadline, khả năng thích ứng và định hướng phát triển.',
-                  target_role: 'Tất cả các vị trí',
-                  icon: 'Users',
-                  question_count: 6,
-                }
-              ]).map((sc) => {
-                const isSelected = selectedScenario === sc.id;
+          {scenarioState === 'loading' && <div className="state-box"><LoaderCircle className="spin" size={18} /> Đang tải kịch bản…</div>}
+          {scenarioState === 'error' && (
+            <div className="state-box state-error"><AlertCircle size={18} /><span>{scenarioError || 'Không tải được kịch bản.'}</span><button className="icon-button" onClick={onRetryScenarios} aria-label="Thử tải lại kịch bản"><RefreshCw size={15} /></button></div>
+          )}
+          {scenarioState === 'empty' && <div className="state-box">Backend chưa có kịch bản nào.</div>}
+          {scenarioState === 'ready' && scenarios.length > 0 && (
+            <div className="scenario-list">
+              {scenarios.map((scenario, index) => {
+                const active = scenario.id === selectedScenario;
                 return (
-                  <div
-                    key={sc.id}
-                    onClick={() => onScenarioChange && onScenarioChange(sc.id)}
-                    className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${
-                      isSelected
-                        ? 'bg-indigo-500/10 border-indigo-500 text-white shadow-sm ring-1 ring-indigo-500/50'
-                        : 'bg-slate-950/40 border-slate-800 text-slate-400 hover:border-slate-700'
-                    }`}
-                  >
-                    <div className={`mt-0.5 p-2 rounded-lg border text-indigo-400 ${
-                      isSelected ? 'bg-indigo-500/20 border-indigo-500/40' : 'bg-slate-900 border-slate-800'
-                    }`}>
-                      {sc.id === 'ai_intern' ? <Bot className="w-4 h-4" /> : <Briefcase className="w-4 h-4" />}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between">
-                        <div className={`text-sm font-semibold ${isSelected ? 'text-white' : 'text-slate-200'}`}>
-                          {sc.title}
-                        </div>
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-medium">
-                          {sc.question_count} câu hỏi
-                        </span>
-                      </div>
-                      <div className="text-xs text-slate-400 mt-1 leading-relaxed">
-                        {sc.description}
-                      </div>
-                    </div>
-                  </div>
+                  <button type="button" key={scenario.id} onClick={() => onScenarioChange(scenario.id)} aria-pressed={active} className={`scenario-option ${active ? 'selected' : ''}`} style={{ animationDelay: `${index * 70}ms` }}>
+                    <span className="scenario-symbol">{scenario.icon === 'Bot' || scenario.id.includes('ai') ? <Bot size={19} /> : <Sparkles size={19} />}</span>
+                    <span className="scenario-copy"><strong>{scenario.title}</strong><small>{scenario.description}</small><span className="scenario-meta">{scenario.target_role} <i /> {scenario.question_count} câu hỏi</span></span>
+                    <span className="radio-mark" aria-hidden="true">{active && <span />}</span>
+                  </button>
                 );
               })}
             </div>
+          )}
+
+          <details className="question-preview" open={questionState === 'loading' || questionState === 'error' || questionState === 'empty'}>
+            <summary className="question-preview-summary"><span><span className="section-kicker">XEM TRƯỚC CÂU HỎI</span><strong>{selected?.title || 'Câu hỏi của kịch bản'}</strong></span><span className="quiet-label">{questionState === 'ready' ? `${questions.length} câu · Mở danh sách` : 'Mở danh sách'}</span></summary>
+            {questionState === 'loading' && <div className="state-box"><LoaderCircle className="spin" size={17} /> Đang tải câu hỏi…</div>}
+            {questionState === 'error' && <div className="state-box state-error"><AlertCircle size={17} /><span>{questionError || 'Không tải được câu hỏi.'}</span><button className="icon-button" onClick={onRetryQuestions} aria-label="Thử tải lại câu hỏi"><RefreshCw size={15} /></button></div>}
+            {questionState === 'empty' && <div className="state-box">Kịch bản này chưa có câu hỏi.</div>}
+            {questionState === 'ready' && questions.length > 0 && <ol className="question-list">{questions.slice(0, 3).map((question, index) => <li key={question.id}><span>{String(index + 1).padStart(2, '0')}</span><div><strong>{question.topic || question.category}</strong><p>{question.text}</p></div></li>)}</ol>}
+            {questionState === 'ready' && questions.length > 3 && <p className="more-questions">+ {questions.length - 3} câu hỏi khác sẽ có trong phiên</p>}
+          </details>
+        </section>
+
+        <section className="surface-card mode-panel reveal reveal-delay-3">
+          <div className="section-heading"><div><span className="section-kicker">02 / CẢNH BÁO</span><h2>Chế độ phản hồi</h2></div></div>
+          <div className="mode-options">
+            <button type="button" aria-pressed={selectedMode === 'B'} onClick={() => onModeChange('B')} className={`mode-option ${selectedMode === 'B' ? 'selected' : ''}`}>
+              <span className="mode-radio">{selectedMode === 'B' && <span />}</span><span><strong>Huấn luyện thời gian thực</strong><small>Nhận cảnh báo nhẹ khi hệ thống phát hiện tín hiệu cần điều chỉnh.</small></span>
+            </button>
+            <button type="button" aria-pressed={selectedMode === 'A'} onClick={() => onModeChange('A')} className={`mode-option ${selectedMode === 'A' ? 'selected' : ''}`}>
+              <span className="mode-radio">{selectedMode === 'A' && <span />}</span><span><strong>Luyện tập yên tĩnh</strong><small>Không hiện cảnh báo trong buổi; xem tổng kết sau khi kết thúc.</small></span>
+            </button>
           </div>
-
-          {/* Mode Selector for User Study */}
-          <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
-            <div className="flex items-center gap-2 text-white font-semibold text-sm">
-              <Settings2 className="w-4 h-4 text-indigo-400" />
-              <span>2. Chế độ phản hồi (Thử nghiệm User Study)</span>
-            </div>
-
-            <div className="grid grid-cols-1 gap-2.5">
-              <label
-                onClick={() => onModeChange('B')}
-                className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${
-                  selectedMode === 'B'
-                    ? 'bg-indigo-500/10 border-indigo-500 text-white shadow-sm ring-1 ring-indigo-500/50'
-                    : 'bg-slate-950/40 border-slate-800 text-slate-400 hover:border-slate-700'
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="session_mode"
-                  checked={selectedMode === 'B'}
-                  onChange={() => onModeChange('B')}
-                  className="mt-1 accent-indigo-500"
-                />
-                <div>
-                  <div className="text-sm font-semibold text-slate-200">
-                    Chế độ B (Cảnh báo thời gian thực)
-                  </div>
-                  <div className="text-xs text-slate-400 mt-0.5">
-                    Nhận tín hiệu nhắc nhở tinh tế khi nói quá nhanh, quá nhiều từ đệm hoặc lệch hướng mặt kéo dài.
-                  </div>
-                </div>
-              </label>
-
-              <label
-                onClick={() => onModeChange('A')}
-                className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${
-                  selectedMode === 'A'
-                    ? 'bg-indigo-500/10 border-indigo-500 text-white shadow-sm ring-1 ring-indigo-500/50'
-                    : 'bg-slate-950/40 border-slate-800 text-slate-400 hover:border-slate-700'
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="session_mode"
-                  checked={selectedMode === 'A'}
-                  onChange={() => onModeChange('A')}
-                  className="mt-1 accent-indigo-500"
-                />
-                <div>
-                  <div className="text-sm font-semibold text-slate-200">
-                    Chế độ A (Chỉ xem báo cáo sau buổi)
-                  </div>
-                  <div className="text-xs text-slate-400 mt-0.5">
-                    Không hiển thị bất kỳ cảnh báo nào trong khi nói. Toàn bộ chỉ số được tổng hợp vào Dashboard cuối buổi.
-                  </div>
-                </div>
-              </label>
-            </div>
-          </div>
-
-          {/* Question Bank Preview */}
-          <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-slate-400 uppercase tracking-wider">
-                3. Ngân hàng câu hỏi ({questions.length} câu)
-              </span>
-              <span className="text-[11px] text-indigo-400 font-medium">
-                {selectedScenario === 'ai_intern' ? 'Kịch bản AI Intern' : 'Kịch bản General HR'}
-              </span>
-            </div>
-            <div className="space-y-2.5 max-h-56 overflow-y-auto pr-1">
-              {questions.map((q, idx) => (
-                <div key={q.id} className="p-3 rounded-xl bg-slate-950/60 border border-slate-800/80 text-xs space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-indigo-400">Câu {idx + 1} • {q.category}</span>
-                    {q.topic && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-300 border border-indigo-500/20 font-medium shrink-0">
-                        {q.topic}
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-slate-200 font-medium leading-relaxed">{q.text}</div>
-                  <div className="text-[11px] text-slate-400 italic pt-0.5">💡 Gợi ý: {q.hint}</div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Start CTA Button */}
-          <button
-            type="button"
-            onClick={onStart}
-            disabled={!streamReady}
-            className="w-full py-4 px-6 rounded-2xl bg-gradient-to-r from-indigo-600 via-indigo-500 to-cyan-500 hover:from-indigo-500 hover:to-cyan-400 text-white font-bold text-base shadow-lg shadow-indigo-500/25 transition-all transform hover:-translate-y-0.5 active:translate-y-0 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <Play className="w-5 h-5 fill-current" />
-            Bắt đầu buổi luyện tập
-          </button>
+          <div className="privacy-note"><ShieldCheck size={17} /><span>Webcam được phân tích trên trình duyệt. Âm thanh được gửi đến dịch vụ nhận dạng; báo cáo phiên có transcript.</span></div>
+        </section>
         </div>
+
+        <aside className="setup-right-column reveal reveal-delay-3">
+          <div className="surface-card camera-card">
+            <div className="section-heading compact"><div><span className="section-kicker">03 / THIẾT BỊ</span><h3>Kiểm tra webcam</h3></div><span className={`live-status ${streamReady ? 'is-ready' : cameraError ? 'is-error' : ''}`}><i />{streamReady ? 'SẴN SÀNG' : cameraError ? 'CẦN CẤP QUYỀN' : 'ĐANG KIỂM TRA'}</span></div>
+            <div className="lobby-video"><video ref={videoRef} muted playsInline aria-label="Xem trước webcam" />{!streamReady && <div className="video-placeholder"><Camera size={24} /><span>{cameraError || 'Đang mở webcam…'}</span></div>}</div>
+            {cameraError && <button className="text-action" onClick={() => setCameraRetry((value) => value + 1)}><RefreshCw size={14} /> Thử lại webcam</button>}
+            <p className="camera-guidance">Đặt khuôn mặt ở giữa khung hình và đảm bảo đủ ánh sáng.</p>
+            <div className="calibration-row"><span>{neutralCalibrated ? 'Mốc tư thế đã hiệu chuẩn' : 'Chưa hiệu chuẩn mốc tư thế'}</span><button className="quiet-button" type="button" onClick={calibrateNeutral} disabled={!streamReady || !isMediaPipeReady || !faceDetected}><UserCheck size={14} /> Hiệu chuẩn</button></div>
+            {visionError ? <p className="muted-note">{visionError}</p> : !isMediaPipeReady && <p className="muted-note">Phân tích hướng mặt sẽ khả dụng khi mô hình tải xong.</p>}
+          </div>
+
+          <button type="button" onClick={onStart} disabled={!canStart || !streamReady || microphonePermission === 'denied'} className="primary-cta">
+            <span>Bắt đầu buổi luyện tập</span><ArrowRight size={18} />
+          </button>
+          <p className="cta-caption">{microphonePermission === 'denied' ? 'Microphone đang bị chặn. Hãy cho phép quyền microphone trong cài đặt trình duyệt.' : !canStart ? 'Cần kịch bản, câu hỏi và kết nối WebSocket sẵn sàng trước khi bắt đầu.' : !streamReady ? 'Đang chờ webcam sẵn sàng.' : 'Trình duyệt sẽ yêu cầu quyền microphone khi bạn bắt đầu.'}</p>
+          {startError && <div className="inline-error" role="alert"><AlertCircle size={17} />{startError}</div>}
+        </aside>
       </div>
-    </div>
+    </section>
   );
 };
+
+
+
+
+
