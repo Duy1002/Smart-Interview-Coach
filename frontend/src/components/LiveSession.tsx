@@ -53,19 +53,29 @@ export const LiveSession: React.FC<LiveSessionProps> = ({
   // Video feed initialization
   useEffect(() => {
     let localStream: MediaStream | null = null;
+    let cancelled = false;
     navigator.mediaDevices
       .getUserMedia({ video: { width: 640, height: 480 }, audio: false })
       .then((stream) => {
+        if (cancelled) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
         localStream = stream;
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
-          videoRef.current.play();
-          startVideoTracking(videoRef.current);
+          const video = videoRef.current;
+          video.play()
+            .then(() => { if (!cancelled) startVideoTracking(video); })
+            .catch((err) => {
+              if (!cancelled && err.name !== 'AbortError') console.error('Cannot play live camera:', err);
+            });
         }
       })
       .catch((err) => console.error('Error starting video in live session:', err));
 
     return () => {
+      cancelled = true;
       stopVideoTracking();
       if (localStream) {
         localStream.getTracks().forEach((track) => track.stop());

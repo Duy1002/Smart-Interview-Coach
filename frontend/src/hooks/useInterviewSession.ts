@@ -27,7 +27,8 @@ export function useInterviewSession({
     `ws://${window.location.hostname || 'localhost'}:8000/ws/session`;
 
   const connect = useCallback(() => {
-    if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
+    if (socketRef.current &&
+        (socketRef.current.readyState === WebSocket.OPEN || socketRef.current.readyState === WebSocket.CONNECTING)) {
       return;
     }
 
@@ -72,6 +73,8 @@ export function useInterviewSession({
     };
 
     ws.onclose = () => {
+      if (socketRef.current !== ws) return;
+      socketRef.current = null;
       console.log('WebSocket disconnected');
       setIsConnected(false);
       setIsInSession(false);
@@ -143,8 +146,10 @@ export function useInterviewSession({
   }, []);
 
   useEffect(() => {
-    connect();
+    // Strict Mode cleans up the first effect immediately in development.
+    const connectTimer = window.setTimeout(connect, 0);
     return () => {
+      window.clearTimeout(connectTimer);
       if (alertTimeoutRef.current) clearTimeout(alertTimeoutRef.current);
       if (socketRef.current) socketRef.current.close();
     };

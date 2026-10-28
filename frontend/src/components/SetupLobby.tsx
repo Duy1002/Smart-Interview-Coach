@@ -29,14 +29,22 @@ export const SetupLobby: React.FC<SetupLobbyProps> = ({
 
   useEffect(() => {
     let localStream: MediaStream | null = null;
+    let cancelled = false;
     navigator.mediaDevices
       .getUserMedia({ video: { width: 640, height: 480 }, audio: false })
       .then((stream) => {
+        if (cancelled) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
         localStream = stream;
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
-          videoRef.current.play();
-          setStreamReady(true);
+          videoRef.current.play()
+            .then(() => { if (!cancelled) setStreamReady(true); })
+            .catch((err) => {
+              if (!cancelled && err.name !== 'AbortError') console.error('Cannot play lobby camera:', err);
+            });
         }
       })
       .catch((err) => {
@@ -44,6 +52,7 @@ export const SetupLobby: React.FC<SetupLobbyProps> = ({
       });
 
     return () => {
+      cancelled = true;
       if (localStream) {
         localStream.getTracks().forEach((track) => track.stop());
       }
