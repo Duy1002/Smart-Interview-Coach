@@ -1,4 +1,4 @@
-﻿import { useRef, useState, useCallback, useEffect } from 'react';
+import { useRef, useState, useCallback, useEffect } from 'react';
 import { RealtimeAlert, SessionMode, SessionSummary, SpeechSegment } from '../types';
 
 export type ConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'disconnected' | 'error';
@@ -34,7 +34,7 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
   const lastDeviationRef = useRef<boolean | null>(null);
   onSummaryReceivedRef.current = onSummaryReceived;
 
-  const defaultWsUrl = wsUrl || import.meta.env.VITE_WS_URL || `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.hostname || 'localhost'}:8000/ws/session`;
+  const defaultWsUrl = wsUrl || import.meta.env.VITE_WS_URL || `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.hostname || 'localhost'}:8008/ws/session`;
 
   const connect = useCallback((): Promise<boolean> => {
     const current = socketRef.current;

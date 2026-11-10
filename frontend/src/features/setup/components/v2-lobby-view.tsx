@@ -1,0 +1,393 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ArrowRight,
+  Bot,
+  Camera,
+  Check,
+  Compass,
+  Mic,
+  RefreshCw,
+  Sparkles,
+  UserCheck,
+  Video,
+  Wifi,
+  Zap,
+  Shield,
+  CircleDot,
+} from 'lucide-react';
+import { Question, ScenarioSummary, SessionMode } from '../../../types';
+import { ConnectionStatus } from '../../../hooks/useInterviewSession';
+import { Button } from '../../../components/ui/button';
+import { Badge } from '../../../components/ui/badge';
+import { useStudioTheme } from '../../../context/ThemeContext';
+import { cn } from '../../../utils/cn';
+
+interface V2LobbyViewProps {
+  questions: Question[];
+  selectedMode: SessionMode;
+  onModeChange: (mode: SessionMode) => void;
+  scenarios: ScenarioSummary[];
+  selectedScenario: string;
+  onScenarioChange: (scenarioId: string) => void;
+  onStart: () => void;
+  isMediaPipeReady: boolean;
+  visionError: string | null;
+  calibrateNeutral: () => void;
+  neutralCalibrated: boolean;
+  audioLevel: number;
+  faceDetected: boolean;
+  startVideoTracking: (videoEl: HTMLVideoElement) => void;
+  stopVideoTracking: () => void;
+  scenarioState: 'loading' | 'ready' | 'empty' | 'error';
+  questionState: 'loading' | 'ready' | 'empty' | 'error';
+  startError: string | null;
+  canStart: boolean;
+  connectionStatus: ConnectionStatus;
+  onReconnect: () => Promise<boolean>;
+}
+
+export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
+  const {
+    questions,
+    selectedMode,
+    onModeChange,
+    scenarios,
+    selectedScenario,
+    onScenarioChange,
+    onStart,
+    isMediaPipeReady,
+    calibrateNeutral,
+    neutralCalibrated,
+    faceDetected,
+    startVideoTracking,
+    stopVideoTracking,
+    startError,
+    canStart,
+    connectionStatus,
+    onReconnect,
+  } = props;
+
+  const { theme } = useStudioTheme();
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [streamReady, setStreamReady] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [micState, setMicState] = useState<'granted' | 'pending' | 'denied'>('pending');
+
+  // Mic permission check
+  useEffect(() => {
+    navigator.mediaDevices?.getUserMedia({ audio: true })
+      .then((stream) => {
+        setMicState('granted');
+        stream.getTracks().forEach((track) => track.stop());
+      })
+      .catch(() => setMicState('denied'));
+  }, []);
+
+  // Camera preview setup
+  useEffect(() => {
+    let active = true;
+    let localStream: MediaStream | null = null;
+    navigator.mediaDevices?.getUserMedia({
+      video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+      audio: false,
+    })
+      .then((stream) => {
+        localStream = stream;
+        if (!active) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          void videoRef.current.play().catch(() => {});
+        }
+        setStreamReady(true);
+      })
+      .catch(() => {
+        if (active) setCameraError('Vui lòng cấp quyền Camera trên thanh địa chỉ của trình duyệt.');
+      });
+
+    return () => {
+      active = false;
+      localStream?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
+
+  useEffect(() => {
+    if (streamReady && isMediaPipeReady && videoRef.current) {
+      startVideoTracking(videoRef.current);
+    }
+    return () => stopVideoTracking();
+  }, [streamReady, isMediaPipeReady, startVideoTracking, stopVideoTracking]);
+
+  const selectedSc = scenarios.find((s) => s.id === selectedScenario);
+
+  return (
+    <div className="w-full flex-1 flex flex-col justify-center px-4 sm:px-8 py-8 max-w-6xl mx-auto space-y-8 animate-fade-in">
+      {/* 1. STATUS BAR READINESS PILLS */}
+      <div
+        style={{ borderColor: 'var(--studio-border)' }}
+        className="flex flex-wrap items-center justify-between gap-4 pb-2 border-b text-xs transition-colors"
+      >
+        <div className="flex items-center gap-3">
+          <span
+            style={{ color: 'var(--studio-accent)' }}
+            className="text-[11px] font-bold tracking-widest uppercase font-['JetBrains_Mono',monospace]"
+          >
+            TRẠNG THÁI THIẾT BỊ
+          </span>
+          <div className="flex items-center gap-2">
+            <span
+              className={cn(
+                'flex items-center gap-1.5 px-2.5 py-1 rounded-full font-["JetBrains_Mono",monospace] text-[11px] border',
+                streamReady
+                  ? 'bg-emerald-950/60 text-emerald-400 border-emerald-800/50'
+                  : 'bg-rose-950/60 text-rose-400 border-rose-800/50'
+              )}
+            >
+              <Camera size={12} />
+              <span>{streamReady ? 'Camera OK' : 'Camera chờ'}</span>
+            </span>
+
+            <span
+              className={cn(
+                'flex items-center gap-1.5 px-2.5 py-1 rounded-full font-["JetBrains_Mono",monospace] text-[11px] border',
+                micState === 'granted'
+                  ? 'bg-emerald-950/60 text-emerald-400 border-emerald-800/50'
+                  : 'bg-amber-950/60 text-amber-400 border-amber-800/50'
+              )}
+            >
+              <Mic size={12} />
+              <span>{micState === 'granted' ? 'Micro OK' : 'Cần quyền Mic'}</span>
+            </span>
+
+            <span
+              className={cn(
+                'flex items-center gap-1.5 px-2.5 py-1 rounded-full font-["JetBrains_Mono",monospace] text-[11px] border',
+                connectionStatus === 'connected'
+                  ? 'bg-emerald-950/60 text-emerald-400 border-emerald-800/50'
+                  : 'bg-rose-950/60 text-rose-400 border-rose-800/50'
+              )}
+            >
+              <Wifi size={12} />
+              <span>{connectionStatus === 'connected' ? 'Máy chủ AI: Đã kết nối' : 'Đang kết nối lại'}</span>
+            </span>
+          </div>
+        </div>
+
+        {/* Action Reconnect if needed */}
+        {connectionStatus !== 'connected' && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={onReconnect}
+            icon={<RefreshCw size={12} />}
+            className="text-xs h-7 text-rose-300 border-rose-800/60 bg-rose-950/40"
+          >
+            Thử kết nối lại
+          </Button>
+        )}
+      </div>
+
+      {/* 2. CHỌN KỊCH BẢN DẠNG PILLS NGANG (ZERO-NESTED CONTAINERS) */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <span
+            style={{ color: 'var(--studio-text-secondary)' }}
+            className="text-xs font-bold uppercase tracking-wider font-['JetBrains_Mono',monospace]"
+          >
+            01 / CHỌN VỊ TRÍ PHỎNG VẤN
+          </span>
+          <span
+            style={{ color: 'var(--studio-accent)' }}
+            className="text-xs font-['JetBrains_Mono',monospace]"
+          >
+            {questions.length > 0 ? `${questions.length} CÂU HỎI CHUYÊN SÂU` : ''}
+          </span>
+        </div>
+
+        {/* Horizontal Scenario Bar */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+          {scenarios.map((sc) => {
+            const isSelected = sc.id === selectedScenario;
+            return (
+              <button
+                key={sc.id}
+                type="button"
+                onClick={() => onScenarioChange(sc.id)}
+                style={{
+                  backgroundColor: isSelected ? 'var(--studio-surface-hover)' : 'var(--studio-surface)',
+                  borderColor: isSelected ? 'var(--studio-accent)' : 'var(--studio-border)',
+                }}
+                className={cn(
+                  'text-left p-3.5 rounded-2xl transition-all border flex items-center justify-between group shadow-sm',
+                  isSelected && 'ring-1 ring-[var(--studio-accent)]'
+                )}
+              >
+                <div className="flex items-center gap-3">
+                  <div
+                    style={{
+                      backgroundColor: isSelected ? 'var(--studio-accent)' : 'var(--studio-surface-subtle)',
+                      color: isSelected ? '#fff' : 'var(--studio-text-secondary)',
+                    }}
+                    className="p-2 rounded-xl transition-colors"
+                  >
+                    {sc.id.includes('ai') ? <Bot size={18} /> : <Sparkles size={18} />}
+                  </div>
+                  <div>
+                    <h3
+                      style={{ color: 'var(--studio-text)' }}
+                      className="text-sm font-bold transition-colors"
+                    >
+                      {sc.title}
+                    </h3>
+                    <span
+                      style={{ color: 'var(--studio-text-secondary)' }}
+                      className="text-[11px]"
+                    >
+                      {sc.target_role}
+                    </span>
+                  </div>
+                </div>
+
+                {isSelected && (
+                  <div
+                    style={{ backgroundColor: 'var(--studio-accent)' }}
+                    className="h-5 w-5 rounded-full flex items-center justify-center text-white"
+                  >
+                    <Check size={12} strokeWidth={3} />
+                  </div>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* 3. HERO MIRROR & RADAR HIỆU CHUẨN */}
+      <div
+        style={{
+          borderColor: 'var(--studio-border)',
+          boxShadow: '0 20px 50px rgba(0,0,0,0.25)',
+        }}
+        className="relative w-full aspect-video md:aspect-[21/9] max-h-[460px] rounded-3xl overflow-hidden bg-black border-2 transition-all duration-300 group"
+      >
+        <video
+          ref={videoRef}
+          muted
+          playsInline
+          className="w-full h-full object-cover transform -scale-x-100"
+        />
+
+        {/* Video Fallback / Error */}
+        {!streamReady && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-slate-400 bg-black">
+            <Camera size={40} className="animate-pulse text-blue-500" />
+            <span className="text-sm">{cameraError || 'Đang mở webcam studio...'}</span>
+          </div>
+        )}
+
+        {/* HUD Overlay trên Video */}
+        {streamReady && (
+          <div className="absolute inset-0 p-6 flex flex-col justify-between pointer-events-none">
+            {/* Top HUD */}
+            <div className="flex items-center justify-between">
+              <div
+                className={cn(
+                  'flex items-center gap-2 px-3.5 py-1.5 rounded-full backdrop-blur-md border text-xs font-["JetBrains_Mono",monospace] font-semibold transition-all',
+                  faceDetected
+                    ? 'bg-emerald-950/80 text-emerald-300 border-emerald-800/60 shadow-lg'
+                    : 'bg-amber-950/80 text-amber-300 border-amber-800/60'
+                )}
+              >
+                <Compass size={14} className={faceDetected ? 'text-emerald-400' : 'text-amber-400'} />
+                <span>{faceDetected ? 'TƯ THẾ & ÁNH MẮT: CHUẨN XÁC' : 'HÃY ĐƯA KHUÔN MẶT VÀO GIỮA KHUNG HÌNH'}</span>
+              </div>
+
+              <div className="px-3.5 py-1.5 rounded-full bg-black/70 backdrop-blur-md border border-white/10 text-xs font-['JetBrains_Mono',monospace] text-white">
+                <span>AI VISION: 30 FPS</span>
+              </div>
+            </div>
+
+            {/* Bottom HUD */}
+            <div className="flex items-center justify-between pointer-events-auto">
+              <span className="text-xs text-white bg-black/70 backdrop-blur-md px-3.5 py-1.5 rounded-xl border border-white/10">
+                Hãy ngồi thẳng lưng, mắt nhìn ngang tầm ống kính
+              </span>
+
+              {faceDetected && (
+                <Button
+                  variant={neutralCalibrated ? 'success' : 'default'}
+                  size="sm"
+                  onClick={calibrateNeutral}
+                  icon={<UserCheck size={14} />}
+                  style={{ backgroundColor: neutralCalibrated ? '#10B981' : 'var(--studio-accent)' }}
+                  className="shadow-xl text-white"
+                >
+                  {neutralCalibrated ? '✓ Đã ghi nhớ mốc tư thế' : 'Lấy mốc tư thế ngồi thẳng'}
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 4. CHỌN CHẾ ĐỘ PHẢN HỒI & NÚT BẮT ĐẦU FITTS'S LAW (BOTTOM CONTROLS) */}
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center pt-2">
+        {/* Chế độ phản hồi (5 cols) */}
+        <div
+          style={{
+            backgroundColor: 'var(--studio-surface)',
+            borderColor: 'var(--studio-border)',
+          }}
+          className="md:col-span-5 flex items-center gap-2 p-1.5 rounded-2xl border transition-colors"
+        >
+          <button
+            type="button"
+            onClick={() => onModeChange('B')}
+            style={{
+              backgroundColor: selectedMode === 'B' ? 'var(--studio-accent)' : 'transparent',
+              color: selectedMode === 'B' ? '#fff' : 'var(--studio-text-secondary)',
+            }}
+            className="flex-1 py-2.5 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-2 shadow-sm"
+          >
+            <Zap size={14} className={selectedMode === 'B' ? 'text-amber-300' : ''} />
+            <span>Cảnh báo trực tiếp (Mode B)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onModeChange('A')}
+            style={{
+              backgroundColor: selectedMode === 'A' ? 'var(--studio-accent)' : 'transparent',
+              color: selectedMode === 'A' ? '#fff' : 'var(--studio-text-secondary)',
+            }}
+            className="flex-1 py-2.5 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-2 shadow-sm"
+          >
+            <Shield size={14} />
+            <span>Yên tĩnh (Mode A)</span>
+          </button>
+        </div>
+
+        {/* Nút hành động chính chuẩn Fitts's Law (7 cols - Height 56px, chạm cực tốt) */}
+        <div className="md:col-span-7">
+          <Button
+            variant="default"
+            size="lg"
+            onClick={onStart}
+            disabled={!canStart || !streamReady}
+            style={{ backgroundColor: 'var(--studio-accent)' }}
+            className="w-full h-14 text-sm font-extrabold hover:opacity-95 active:scale-[0.99] text-white rounded-2xl shadow-xl flex items-center justify-center gap-3 transition-all"
+          >
+            <span>VÀO PHÒNG PHỎNG VẤN NGAY</span>
+            <ArrowRight size={19} />
+          </Button>
+
+          {startError && (
+            <p className="text-xs text-rose-400 text-center mt-2 font-medium">{startError}</p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

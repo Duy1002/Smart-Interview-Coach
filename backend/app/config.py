@@ -42,8 +42,14 @@ class Settings(BaseModel):
     alert_display_seconds: float = 3.0
 
     # LLM Settings
+    llm_api_base_url: str = os.getenv("LLM_API_BASE_URL", "https://api.xah.io/v1")
+    llm_model: str = os.getenv("LLM_MODEL", "openai-gpt-oss-20b")
+    llm_api_keys: str = os.getenv(
+        "LLM_API_KEYS",
+        "sk-6b62dfadc0fa9e74980de017ec926c48817aaeb0e3442449e95d2d52439d127e,sk-9ab538e009ab78639e177b0703b78476c74511874de5c39d5fc6a7a1d786977a"
+    )
+    # Kept for backward compatibility if needed
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "")
-    llm_model: str = os.getenv("LLM_MODEL", "gemini-3.8-flash")
 
 
 settings = Settings()

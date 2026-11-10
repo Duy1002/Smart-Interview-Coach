@@ -1,6 +1,8 @@
-﻿import { Question, ScenarioSummary } from '../types';
+import { Question, ScenarioSummary } from '../types';
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000').replace(/\/$/, '');
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 
+  (typeof window !== 'undefined' ? `${window.location.protocol}//${window.location.hostname || 'localhost'}:8008` : 'http://localhost:8008')
+).replace(/\/$/, '');
 
 export class ApiError extends Error {
   constructor(message: string, public readonly status?: number) {

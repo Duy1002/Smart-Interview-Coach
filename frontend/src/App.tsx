@@ -1,13 +1,18 @@
-﻿import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Sparkles, ArrowLeft } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Question, ScenarioSummary, SessionMode, SessionSummary } from './types';
 import { SetupLobby } from './components/SetupLobby';
+import { V2LobbyView } from './features/setup/components/v2-lobby-view';
 import { LiveSession } from './components/LiveSession';
+import { V2StudioRoom } from './features/interview/components/v2-studio-room';
 import { Dashboard } from './components/Dashboard';
+import { V2ExecutiveReport } from './features/report/components/v2-executive-report';
+import { WelcomeLanding } from './components/WelcomeLanding';
+import { WelcomeLandingV2 } from './components/WelcomeLandingV2';
 import { ReportStatus } from './components/ReportStatus';
 import { AnimatedParticleBackground } from './components/AnimatedParticleBackground';
-import { WelcomeLanding } from './components/WelcomeLanding';
+import { V2AppLayout } from './components/layouts/v2-app-layout';
 import { useInterviewSession } from './hooks/useInterviewSession';
 import { useAudioRecorder } from './hooks/useAudioRecorder';
 import { useMediaPipePose } from './hooks/useMediaPipePose';
@@ -18,6 +23,9 @@ type Screen = 'welcome' | 'setup' | 'session' | 'report-loading' | 'report-error
 
 export function App() {
   const [currentStep, setCurrentStep] = useState<Screen>('welcome');
+  const [uiVersion, setUiVersion] = useState<'v1' | 'v2'>(() => {
+    return (localStorage.getItem('interview_ui_version') as 'v1' | 'v2') || 'v2';
+  });
   const reduceMotion = useReducedMotion();
   const [selectedMode, setSelectedMode] = useState<SessionMode>('B');
   const [selectedScenario, setSelectedScenario] = useState('ai_intern');
@@ -39,6 +47,12 @@ export function App() {
   const completedSummaryRef = useRef(completedSummary);
   currentStepRef.current = currentStep;
   completedSummaryRef.current = completedSummary;
+
+  const toggleUiVersion = () => {
+    const next = uiVersion === 'v1' ? 'v2' : 'v1';
+    setUiVersion(next);
+    localStorage.setItem('interview_ui_version', next);
+  };
 
   const navigateToSetup = () => setCurrentStep('setup');
   const navigateHome = () => setCurrentStep('welcome');
@@ -242,12 +256,152 @@ export function App() {
     transition: { duration: reduceMotion ? 0 : currentStep === 'session' ? 0.24 : 0.32, ease: [0.22, 1, 0.36, 1] as [number, number, number, number] },
   };
 
+  if (uiVersion === 'v2') {
+    return (
+      <V2AppLayout
+        uiVersion={uiVersion}
+        onSwitchUiVersion={setUiVersion}
+        currentScreen={currentStep}
+        onNavigateHome={navigateHome}
+        onNavigateBack={currentStep === 'setup' ? navigateHome : currentStep === 'dashboard' ? navigateToSetup : undefined}
+      >
+        <AnimatePresence mode="wait" initial={false}>
+          {currentStep === 'welcome' && (
+            <motion.div key="welcome" className="w-full flex-1 flex flex-col" {...routeMotion}>
+              <WelcomeLandingV2
+                onContinue={navigateToSetup}
+                hasReport={completedSummary !== null}
+                onViewReport={() => setCurrentStep('dashboard')}
+              />
+            </motion.div>
+          )}
+
+          {currentStep === 'setup' && (
+            <motion.div key="setup" className="w-full flex-1 flex flex-col" {...routeMotion}>
+              <V2LobbyView
+                questions={questions}
+                selectedMode={selectedMode}
+                onModeChange={setSelectedMode}
+                scenarios={scenarios}
+                selectedScenario={selectedScenario}
+                onScenarioChange={setSelectedScenario}
+                onStart={handleStartInterview}
+                isMediaPipeReady={isMediaPipeReady}
+                visionError={visionError}
+                calibrateNeutral={calibrateNeutral}
+                neutralCalibrated={neutralPose !== null}
+                audioLevel={audioLevel}
+                faceDetected={faceDetected}
+                startVideoTracking={startTracking}
+                stopVideoTracking={stopTracking}
+                scenarioState={scenarioState}
+                questionState={questionState}
+                startError={startError}
+                canStart={
+                  scenarioState === 'ready' &&
+                  questionState === 'ready' &&
+                  scenarios.length > 0 &&
+                  questions.length > 0 &&
+                  connectionStatus === 'connected'
+                }
+                connectionStatus={connectionStatus}
+                onReconnect={reconnect}
+              />
+            </motion.div>
+          )}
+
+          {currentStep === 'session' && (
+            <motion.div key="session" className="w-full flex-1 flex flex-col" {...routeMotion}>
+              <V2StudioRoom
+                questions={questions}
+                mode={selectedMode}
+                scenario={selectedScenario}
+                audioLevel={audioLevel}
+                activeAlert={activeAlert}
+                alertsEnabled={alertsEnabled}
+                onAlertsEnabledChange={setAlertsEnabled}
+                transcripts={transcripts}
+                currentPose={currentPose}
+                faceDetected={faceDetected}
+                visionReady={isMediaPipeReady}
+                visionError={visionError}
+                deviationSeconds={deviationSeconds}
+                neutralCalibrated={neutralPose !== null}
+                calibrateNeutral={calibrateNeutral}
+                resetNeutral={resetNeutral}
+                startVideoTracking={startTracking}
+                stopVideoTracking={stopTracking}
+                onFinish={handleFinishInterview}
+                onReturnToSetup={handleReturnToSetup}
+                connectionStatus={connectionStatus}
+                isConnected={isConnected}
+                connectionError={connectionError}
+                onReconnect={reconnect}
+              />
+            </motion.div>
+          )}
+
+          {currentStep === 'report-loading' && (
+            <motion.div key="report-loading" className="w-full flex-1 flex flex-col" {...routeMotion}>
+              <ReportStatus state="loading" onReturn={handleReturnToSetup} />
+            </motion.div>
+          )}
+
+          {currentStep === 'report-error' && (
+            <motion.div key="report-error" className="w-full flex-1 flex flex-col" {...routeMotion}>
+              <ReportStatus
+                state="error"
+                message={reportMessage}
+                canRetry={isConnected && isInSession}
+                onRetry={handleRetryReport}
+                onReturn={handleReturnToSetup}
+              />
+            </motion.div>
+          )}
+
+          {currentStep === 'dashboard' && completedSummary && (
+            <motion.div key="dashboard" className="w-full flex-1 flex flex-col" {...routeMotion}>
+              <V2ExecutiveReport
+                summary={completedSummary}
+                hasVisionData={completedHasVisionData}
+                onPracticeAgain={navigatePracticeAgain}
+                onHome={navigateHome}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </V2AppLayout>
+    );
+  }
+
   return (
     <div className="app-shell min-h-screen flex flex-col">
       <AnimatedParticleBackground variant={currentStep === 'session' ? 'session' : currentStep === 'dashboard' || currentStep.startsWith('report-') ? 'report' : 'lobby'} />
       <header className="app-topbar">
         <a className="brand-mark" href="#welcome" onClick={(event) => { event.preventDefault(); if (currentStep !== 'session') navigateHome(); }} aria-label="Smart Interview Coach, trang chủ"><span className="brand-icon"><Sparkles size={17} /></span><span>SMART<span className="brand-light"> INTERVIEW COACH</span></span></a>
-        <div className="topbar-meta"><span className="status-dot" /> PHÒNG LUYỆN PHỎNG VẤN AI</div>
+        
+        {/* HCI UI Version Switcher Pill */}
+        <div className="flex items-center gap-3">
+          <div className="flex items-center bg-slate-800/80 p-0.5 rounded-full border border-slate-700/60 text-xs">
+            <button
+              type="button"
+              onClick={() => { setUiVersion('v1'); localStorage.setItem('interview_ui_version', 'v1'); }}
+              className={`px-3 py-1 rounded-full font-medium transition-all ${uiVersion === 'v1' ? 'bg-slate-700 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'}`}
+              title="Giao diện cũ (AI Classic Template)"
+            >
+              UI V1 (Gốc)
+            </button>
+            <button
+              type="button"
+              onClick={() => { setUiVersion('v2'); localStorage.setItem('interview_ui_version', 'v2'); }}
+              className={`px-3 py-1 rounded-full font-medium transition-all ${(uiVersion as string) === 'v2' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'}`}
+              title="Giao diện mới theo chuẩn HCI & Impeccable"
+            >
+              UI V2 (HCI Modern)
+            </button>
+          </div>
+          <div className="topbar-meta hidden sm:flex"><span className="status-dot" /> PHÒNG LUYỆN PHỎNG VẤN AI</div>
+        </div>
       </header>
       <main id="home" className="app-main flex-1">
         <AnimatePresence mode="wait" initial={false}>

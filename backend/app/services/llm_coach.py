@@ -13,8 +13,22 @@ logger = logging.getLogger("llm_coach")
 
 class LLMCoachService:
     def __init__(self):
-        self.default_model = os.getenv("LLM_MODEL", "gemini-1.5-flash")
-        self.timeout_sec = 6.0
+        self.default_model = settings.llm_model
+        self.api_base_url = settings.llm_api_base_url.rstrip("/")
+        self.timeout_sec = 12.0
+
+    def get_api_keys(self, custom_api_key: str = "") -> list[str]:
+        keys = []
+        if custom_api_key.strip():
+            keys.append(custom_api_key.strip())
+        
+        # Add configured keys (split by comma)
+        if settings.llm_api_keys:
+            for k in settings.llm_api_keys.split(","):
+                k = k.strip()
+                if k and k not in keys:
+                    keys.append(k)
+        return keys
 
     async def generate_followup(
         self,
@@ -26,8 +40,9 @@ class LLMCoachService:
         """
         Analyze current question & candidate's spoken transcript,
         and generate a single sharp follow-up question.
+        Falls over between available API keys if one fails.
         """
-        api_key = custom_api_key.strip() or settings.gemini_api_key.strip()
+        keys = self.get_api_keys(custom_api_key)
         cleaned_answer = candidate_answer.strip()
 
         # If candidate hasn't spoken enough yet
@@ -39,26 +54,24 @@ class LLMCoachService:
                 "reasoning": "Câu trả lời quá ngắn, nhắc người dùng chia sẻ thêm.",
             }
 
-        # Try calling Gemini if API key is present
-        if api_key:
-            try:
-                result_text, used_model = await self._call_gemini_api(
-                    api_key=api_key,
-                    current_question=current_question,
-                    candidate_answer=cleaned_answer,
-                    scenario=scenario,
-                )
-                if result_text:
-                    return {
-                        "success": True,
-                        "followup_question": result_text,
-                        "source": "gemini",
-                        "model": used_model,
-                    }
-            except Exception as e:
-                logger.warning(f"Gemini API call failed, falling back to smart engine: {e}")
+        # Try calling LLM (GPT-OSS-20B / OpenAI-compatible API) with key failover
+        if keys:
+            result_text, used_model, key_masked = await self._call_openai_compatible_api(
+                api_keys=keys,
+                current_question=current_question,
+                candidate_answer=cleaned_answer,
+                scenario=scenario,
+            )
+            if result_text:
+                return {
+                    "success": True,
+                    "followup_question": result_text,
+                    "source": "gpt-oss-20b",
+                    "model": used_model,
+                    "key_used": key_masked,
+                }
 
-        # Smart Fallback Engine (runs when no API key or API call errors out)
+        # Smart Fallback Engine (runs when no API key or all keys error out)
         fallback_q = self._smart_fallback(
             current_question=current_question,
             candidate_answer=cleaned_answer,
@@ -71,28 +84,22 @@ class LLMCoachService:
             "model": "rule_engine",
         }
 
-    async def _call_gemini_api(
+    async def _call_openai_compatible_api(
         self,
-        api_key: str,
+        api_keys: list[str],
         current_question: str,
         candidate_answer: str,
         scenario: str,
-    ) -> str | None:
-        """Call Google Gemini generateContent REST API."""
+    ) -> tuple[str | None, str | None, str | None]:
+        """Call OpenAI-compatible chat completions API with automatic key failover."""
         role_desc = (
             "Tech Lead / Chuyên gia Trí tuệ Nhân tạo phỏng vấn vị trí AI Intern"
             if scenario == "ai_intern"
             else "Trưởng phòng Tuyển dụng & Phát triển Nhân tài (HR Leader)"
         )
 
-        prompt = f"""Bạn là một {role_desc}.
+        system_prompt = f"""Bạn là một {role_desc}.
 Nhiệm vụ của bạn là lắng nghe câu trả lời của ứng viên cho câu hỏi hiện tại, sau đó đưa ra DUY NHẤT 1 câu hỏi tiếp nối (follow-up question) hoàn chỉnh.
-
-[CÂU HỎI VỪA HỎI]:
-"{current_question}"
-
-[CÂU TRẢ LỜI CỦA ỨNG VIÊN (TỪ HỆ THỐNG NHẬN DIỆN GIỌNG NÓI)]:
-"{candidate_answer}"
 
 [YÊU CẦU BẮT BUỘC]:
 1. Đặt DUY NHẤT 1 câu hỏi tiếp nối bằng tiếng Việt, CÂU HỎI PHẢI HOÀN CHỈNH Ý VÀ KẾT THÚC BẰNG DẤU CHẤM HỎI (?). Tuyệt đối không dừng giữa chừng.
@@ -100,77 +107,65 @@ Nhiệm vụ của bạn là lắng nghe câu trả lời của ứng viên cho 
 3. Nếu ứng viên trả lời tốt: đào sâu vào chi tiết kỹ thuật hoặc số liệu cụ thể (STAR).
 4. Ngắn gọn, súc tích (15 - 35 từ), giọng điệu lịch sự, khích lệ.
 5. KHÔNG mào đầu rườm rà (không viết "Chào bạn", "Cảm ơn bạn"). Đi thẳng vào nội dung câu hỏi.
-6. Lưu ý quan trọng: Câu trả lời được nhận diện từ giọng nói (STT), có thể xuất hiện từ đồng âm phát âm tiếng Anh (ví dụ: 'vios' là 'bias', 'ô-vơ-fit' là 'overfitting'). Hãy hiểu theo ngữ cảnh để bám sát ý ứng viên và câu hỏi gốc.
-"""
+6. Lưu ý quan trọng: Câu trả lời được nhận diện từ giọng nói (STT), có thể xuất hiện từ đồng âm phát âm tiếng Anh (ví dụ: 'vios' là 'bias', 'ô-vơ-fit' là 'overfitting'). Hãy hiểu theo ngữ cảnh để bám sát ý ứng viên và câu hỏi gốc."""
 
-        # Priority rotation list: prioritize fast, generous free-quota models first
-        priority_models = [
-            "gemini-3.1-flash-lite",
-            "gemini-3.5-flash",
-            "gemini-3.7-flash",
-            "gemini-3.8-flash",
-            "gemini-flash-latest",
-        ]
-        
-        # If user explicitly specified a model in config, try it first
-        user_model = settings.llm_model.strip()
-        models_to_try = [user_model] if (user_model and user_model not in priority_models) else []
-        for m in priority_models:
-            if m not in models_to_try:
-                models_to_try.append(m)
+        user_content = f"""[CÂU HỎI VỪA HỎI]:
+"{current_question}"
 
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            for model_name in models_to_try:
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+[CÂU TRẢ LỜI CỦA ỨNG VIÊN (TỪ HỆ THỐNG NHẬN DIỆN GIỌNG NÓI)]:
+"{candidate_answer}"
+
+Hãy đưa ra 1 câu hỏi tiếp nối duy nhất."""
+
+        url = f"{self.api_base_url}/chat/completions"
+        model_name = settings.llm_model
+
+        async with httpx.AsyncClient(timeout=self.timeout_sec) as client:
+            for idx, key in enumerate(api_keys):
+                masked_key = f"{key[:7]}...{key[-4:]}"
+                logger.info(f"Attempting LLM generation with key #{idx+1} ({masked_key})...")
+                
+                headers = {
+                    "Authorization": f"Bearer {key}",
+                    "Content-Type": "application/json",
+                }
                 payload = {
-                    "contents": [
-                        {
-                            "parts": [{"text": prompt}]
-                        }
+                    "model": model_name,
+                    "messages": [
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_content},
                     ],
-                    "generationConfig": {
-                        "temperature": 0.7,
-                        "maxOutputTokens": 1024,
-                    },
+                    "temperature": 0.7,
+                    "max_tokens": 400,
                 }
 
                 try:
-                    response = await client.post(url, json=payload)
+                    response = await client.post(url, headers=headers, json=payload)
                     if response.status_code == 200:
                         data = response.json()
-                        candidates = data.get("candidates", [])
-                        if candidates:
-                            # Filter out thought parts if model uses thinking
-                            parts = candidates[0].get("content", {}).get("parts", [])
-                            text_parts = [
-                                p.get("text", "")
-                                for p in parts
-                                if not p.get("thought", False)
-                            ]
-                            raw_text = "".join(text_parts).strip()
+                        choices = data.get("choices", [])
+                        if choices:
+                            msg = choices[0].get("message", {})
+                            raw_text = (msg.get("content") or "").strip()
                             clean_text = re.sub(r'^["\']|["\']$', '', raw_text).strip()
                             
-                            # Validation: Ensure it's a complete sentence (not cut off at 3-4 words)
-                            if len(clean_text) >= 20 and (clean_text.endswith("?") or clean_text.endswith(".")):
-                                logger.info(f"Successfully generated complete follow-up question with {model_name}")
-                                return clean_text, model_name
+                            # Validation: Ensure it's a valid question
+                            if len(clean_text) >= 15 and (clean_text.endswith("?") or clean_text.endswith(".")):
+                                logger.info(f"Successfully generated follow-up with key #{idx+1} ({masked_key})")
+                                return clean_text, model_name, masked_key
                             else:
-                                logger.warning(f"Model {model_name} returned incomplete text: '{clean_text}', rotating...")
-                                continue
-                    elif response.status_code in (429, 404, 503):
-                        logger.warning(
-                            f"Model {model_name} returned {response.status_code} (Quota/Availability), rotating to next model..."
-                        )
-                        import asyncio
-                        await asyncio.sleep(0.3)
-                        continue
+                                logger.warning(f"Key #{idx+1} returned incomplete output: '{clean_text}'")
                     else:
-                        logger.error(f"Gemini API ({model_name}) returned status {response.status_code}: {response.text}")
+                        logger.warning(
+                            f"Key #{idx+1} ({masked_key}) failed with status {response.status_code}: {response.text}. Switching to next key..."
+                        )
                 except Exception as err:
-                    logger.warning(f"Request to {model_name} failed: {err}, rotating...")
-                    continue
+                    logger.warning(
+                        f"Key #{idx+1} ({masked_key}) encountered error: {err}. Switching to next key..."
+                    )
 
-        return None, None
+        logger.error("All configured LLM API keys failed or were exhausted.")
+        return None, None, None
 
     def _smart_fallback(
         self,

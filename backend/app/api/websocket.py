@@ -62,6 +62,9 @@ async def interview_websocket_endpoint(websocket: WebSocket):
     try:
         while True:
             message = await websocket.receive()
+            if message["type"] == "websocket.disconnect":
+                logger.info("WebSocket disconnect message received for session: %s", session_id)
+                break
 
             # Handle Binary: PCM16 audio chunk from browser mic
             if "bytes" in message and message["bytes"]:

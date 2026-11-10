@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle, ArrowLeft, ArrowRight, Bell, BellOff, Camera, Check, CircleHelp, Clock3, Eye, LoaderCircle, Mic, RefreshCw, Sparkles, Square, Wifi, WifiOff } from 'lucide-react';
 import { Question, RealtimeAlert, SessionMode, SpeechSegment } from '../types';
 import { AudioVisualizer } from './AudioVisualizer';
@@ -103,7 +103,7 @@ export const LiveSession: React.FC<LiveSessionProps> = (props) => {
       const data = await generateFollowup({ current_question: currentQuestion?.text || '', candidate_answer: fullTranscript, scenario });
       if (!data.followup_question) throw new Error('Backend chưa trả về câu hỏi đào sâu.');
       setFollowupQuestion(data.followup_question);
-      setFollowupSource(data.model?.replace('models/', '') || (data.source === 'gemini' ? 'Gemini' : 'Rule fallback'));
+      setFollowupSource(data.model?.replace('models/', '') || (data.source === 'gpt-oss-20b' ? 'GPT-OSS-20B' : (data.source === 'gemini' ? 'Gemini' : 'Rule fallback')));
     } catch (error) {
       setFollowupError(error instanceof Error ? error.message : 'Không thể tạo câu hỏi lúc này.');
     } finally {
