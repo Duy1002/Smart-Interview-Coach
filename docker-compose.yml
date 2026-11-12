@@ -38,8 +38,10 @@ services:
       - COOLDOWN_SECONDS=15.0
       - MAX_ALERTS_PER_PERIOD=3
       - LLM_API_BASE_URL=${LLM_API_BASE_URL:-https://api.xah.io/v1}
-      - LLM_MODEL=${LLM_MODEL:-openai-gpt-oss-20b}
-      - LLM_API_KEYS=${LLM_API_KEYS:-sk-6b62dfadc0fa9e74980de017ec926c48817aaeb0e3442449e95d2d52439d127e,sk-9ab538e009ab78639e177b0703b78476c74511874de5c39d5fc6a7a1d786977a}
+      - LLM_MODEL=${LLM_MODEL:-mainnewnol/gpt-oss-120b}
+      - LLM_API_KEYS=${LLM_API_KEYS:-}
+      - LLM_MAX_TOKENS=${LLM_MAX_TOKENS:-2048}
+      - LLM_TIMEOUT_SEC=${LLM_TIMEOUT_SEC:-30}
     depends_on:
       - model-service
     restart: unless-stopped

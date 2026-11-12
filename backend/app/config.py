@@ -1,7 +1,12 @@
 """Central configuration for Smart Interview Coach Backend."""
 
 import os
-from pydantic import BaseModel
+from pathlib import Path
+from dotenv import load_dotenv
+from pydantic import BaseModel, Field
+
+# Load the repository .env for local runs; deployment variables take precedence.
+load_dotenv(Path(__file__).resolve().parents[2] / ".env", override=False)
 
 
 class Settings(BaseModel):
@@ -43,11 +48,10 @@ class Settings(BaseModel):
 
     # LLM Settings
     llm_api_base_url: str = os.getenv("LLM_API_BASE_URL", "https://api.xah.io/v1")
-    llm_model: str = os.getenv("LLM_MODEL", "openai-gpt-oss-20b")
-    llm_api_keys: str = os.getenv(
-        "LLM_API_KEYS",
-        "sk-6b62dfadc0fa9e74980de017ec926c48817aaeb0e3442449e95d2d52439d127e,sk-9ab538e009ab78639e177b0703b78476c74511874de5c39d5fc6a7a1d786977a"
-    )
+    llm_model: str = os.getenv("LLM_MODEL", "mainnewnol/gpt-oss-120b")
+    llm_api_keys: str = os.getenv("LLM_API_KEYS", "")
+    llm_max_tokens: int = Field(default=int(os.getenv("LLM_MAX_TOKENS", "2048")), gt=0)
+    llm_timeout_sec: float = Field(default=float(os.getenv("LLM_TIMEOUT_SEC", "30")), gt=0)
     # Kept for backward compatibility if needed
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "")
 

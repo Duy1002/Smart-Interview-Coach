@@ -15,7 +15,7 @@ class LLMCoachService:
     def __init__(self):
         self.default_model = settings.llm_model
         self.api_base_url = settings.llm_api_base_url.rstrip("/")
-        self.timeout_sec = 12.0
+        self.timeout_sec = settings.llm_timeout_sec
 
     def get_api_keys(self, custom_api_key: str = "") -> list[str]:
         keys = []
@@ -54,7 +54,7 @@ class LLMCoachService:
                 "reasoning": "Câu trả lời quá ngắn, nhắc người dùng chia sẻ thêm.",
             }
 
-        # Try calling LLM (GPT-OSS-20B / OpenAI-compatible API) with key failover
+        # Try calling LLM (configured model / OpenAI-compatible API) with key failover
         if keys:
             result_text, used_model, key_masked = await self._call_openai_compatible_api(
                 api_keys=keys,
@@ -66,7 +66,7 @@ class LLMCoachService:
                 return {
                     "success": True,
                     "followup_question": result_text,
-                    "source": "gpt-oss-20b",
+                    "source": "openai_compatible",
                     "model": used_model,
                     "key_used": key_masked,
                 }
@@ -136,7 +136,7 @@ Hãy đưa ra 1 câu hỏi tiếp nối duy nhất."""
                         {"role": "user", "content": user_content},
                     ],
                     "temperature": 0.7,
-                    "max_tokens": 400,
+                    "max_tokens": settings.llm_max_tokens,
                 }
 
                 try:
