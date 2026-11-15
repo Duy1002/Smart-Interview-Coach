@@ -54,21 +54,6 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
   const formatSec = (seconds: number) =>
     `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s`;
 
-  // Calculate Performance Score (Thang điểm 100 theo tiêu chuẩn HCI & Tuyển dụng)
-  const calculateScore = () => {
-    let score = 70;
-    if (summary.average_wpm >= 110 && summary.average_wpm <= 165) score += 15;
-    else if (summary.average_wpm > 90 && summary.average_wpm < 180) score += 8;
-
-    if (summary.fillers.total_count === 0) score += 10;
-    else if (summary.fillers.rate_per_min < 2.0) score += 5;
-
-    if (hasVisionData && summary.gaze_contact_percentage >= 70) score += 5;
-    return Math.min(100, Math.max(50, score));
-  };
-
-  const performanceScore = calculateScore();
-
   // Recharts styling per theme
   const getChartColors = () => {
     switch (theme) {
@@ -135,7 +120,7 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
               }}
               className="text-[11px] font-bold tracking-widest uppercase font-['JetBrains_Mono',monospace] px-3 py-1 rounded-full border"
             >
-              EXECUTIVE EVALUATION REPORT
+              PRACTICE SESSION SUMMARY
             </span>
             <span
               style={{ color: 'var(--studio-text-muted)' }}
@@ -148,13 +133,13 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
             style={{ color: 'var(--studio-text)' }}
             className="text-3xl sm:text-4xl font-extrabold tracking-tight"
           >
-            Đánh Giá Toàn Diện Năng Lực Phỏng Vấn
+            Báo Cáo Phân Tích Phong Thái Trình Bày
           </h1>
           <p
             style={{ color: 'var(--studio-text-secondary)' }}
             className="text-xs max-w-xl"
           >
-            Bản phân tích đa phương thức kết hợp Nhận dạng giọng nói tiếng Việt (Gipformer 1.5), Thị giác máy tính (MediaPipe) và Cố vấn AI.
+            Phản hồi khách quan về nhịp điệu phát âm, kiểm soát từ đệm và hướng tương tác camera, giúp bạn tự quan sát và hoàn thiện phong thái giao tiếp.
           </p>
         </div>
 
@@ -186,37 +171,8 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
         </div>
       </div>
 
-      {/* 2. SCORE & KEY METRICS (Tonal Shift - Không lồng Card) */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-        {/* Điểm năng lực */}
-        <div
-          style={{
-            backgroundColor: 'var(--studio-surface)',
-            borderColor: 'var(--studio-accent)',
-          }}
-          className="col-span-2 md:col-span-1 p-5 rounded-2xl border flex flex-col justify-between shadow-lg"
-        >
-          <span
-            style={{ color: 'var(--studio-accent)' }}
-            className="text-xs font-bold font-['JetBrains_Mono',monospace] uppercase"
-          >
-            ĐIỂM NĂNG LỰC
-          </span>
-          <div
-            style={{ color: 'var(--studio-text)' }}
-            className="text-4xl sm:text-5xl font-black font-['JetBrains_Mono',monospace] my-2"
-          >
-            {performanceScore}
-            <span style={{ color: 'var(--studio-text-muted)' }} className="text-lg font-normal">/100</span>
-          </div>
-          <span
-            style={{ color: 'var(--studio-accent)' }}
-            className="text-[11px] font-semibold"
-          >
-            {performanceScore >= 85 ? '⭐ Xuất sắc' : performanceScore >= 70 ? '✓ Đạt chuẩn' : '⚠ Cần cải thiện'}
-          </span>
-        </div>
-
+      {/* 2. KEY METRICS (Tonal Shift - Không lồng Card) */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         {/* Tốc độ WPM */}
         <div
           style={{

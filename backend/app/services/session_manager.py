@@ -228,23 +228,52 @@ class InterviewSession:
 
         # Actionable recommendations based on metrics
         recommendations = []
-        if avg_wpm < settings.target_wpm_min:
-            recommendations.append("Tốc độ nói trung bình của bạn hơi chậm. Hãy luyện tập diễn đạt lưu loát và tự tin hơn.")
-        elif avg_wpm > settings.target_wpm_max:
-            recommendations.append("Bạn nói hơi nhanh so với mức chuẩn 120-150 WPM. Hãy ngắt câu hợp lý để nhà tuyển dụng dễ theo dõi ý tưởng.")
-        else:
-            recommendations.append("Tốc độ nói của bạn rất tốt và ổn định, duy trì phong độ này nhé!")
 
-        if total_fillers > 5:
-            most_common = ", ".join(f'"{k}" ({v} lần)' for k, v in filler_counts.most_common(2))
-            recommendations.append(f"Bạn có xu hướng dùng nhiều từ đệm {most_common}. Hãy tập thói quen tạm dừng im lặng (silent pause) thay vì phát ra âm đệm khi cần suy nghĩ.")
-        else:
-            recommendations.append("Số lượng từ đệm được kiểm soát rất tốt, cách diễn đạt mạch lạc.")
+        # Gate 1: Check minimum speech content (avoid false praise for tiny or empty utterances)
+        has_adequate_speech = (self.total_words_count >= 15 and self.total_speaking_duration_sec >= 5.0)
 
-        if contact_ratio < 75.0:
-            recommendations.append(f"Tỉ lệ hướng mặt về camera đạt {contact_ratio}%. Bạn có xu hướng quay đầu đi chỗ khác khi suy nghĩ. Hãy cố gắng hướng mặt về phía ống kính để tạo cảm giác tự tin và kết nối.")
+        if not has_adequate_speech:
+            if self.total_words_count == 0:
+                recommendations.append("Chưa ghi nhận được âm thanh câu trả lời. Hãy kiểm tra microphone và luyện tập phát biểu rõ ràng hơn.")
+            else:
+                recommendations.append(
+                    f"Chưa ghi nhận đủ nội dung câu trả lời (chỉ ghi nhận {self.total_words_count} từ). "
+                    "Hãy luyện tập phát triển câu trả lời đầy đủ ý và trọn vẹn hơn."
+                )
         else:
-            recommendations.append(f"Khả năng duy trì hướng mặt về camera rất tốt ({contact_ratio}%). Tạo cảm giác chuyên nghiệp và tập trung.")
+            # WPM pacing evaluation
+            if avg_wpm < settings.target_wpm_min:
+                recommendations.append(f"Tốc độ nói trung bình hơi chậm ({avg_wpm:.0f} WPM so với mức chuẩn {settings.target_wpm_min:.0f}-{settings.target_wpm_max:.0f} WPM). Hãy luyện tập diễn đạt dứt khoát và lưu loát hơn.")
+            elif avg_wpm > settings.target_wpm_max:
+                recommendations.append(f"Tốc độ nói hơi nhanh ({avg_wpm:.0f} WPM so với mức chuẩn {settings.target_wpm_min:.0f}-{settings.target_wpm_max:.0f} WPM). Hãy ngắt nghỉ hợp lý để người nghe dễ theo dõi ý tưởng.")
+            else:
+                recommendations.append(f"Tốc độ nói trung bình ổn định ({avg_wpm:.0f} WPM), duy trì nhịp độ tự tin này nhé.")
+
+            # Filler evaluation based on percentage of total words (instead of claiming 'mạch lạc')
+            filler_ratio = round((total_fillers / self.total_words_count) * 100, 1)
+            if total_fillers > 0 and filler_ratio >= 10.0:
+                most_common = ", ".join(f'"{k}" ({v} lần)' for k, v in filler_counts.most_common(2))
+                recommendations.append(
+                    f"Tỉ lệ từ đệm ngập ngừng khá cao ({filler_ratio}% tổng số từ, xuất hiện {total_fillers} lần: {most_common}). "
+                    "Hãy tập thói quen tạm dừng im lặng (silent pause) thay vì phát ra âm đệm khi cần suy nghĩ."
+                )
+            elif total_fillers > 0 and filler_ratio >= 4.0:
+                most_common = ", ".join(f'"{k}" ({v} lần)' for k, v in filler_counts.most_common(2))
+                recommendations.append(
+                    f"Bạn có sử dụng một vài từ đệm ngập ngừng ({total_fillers} lần: {most_common}). "
+                    "Hãy lưu ý tiết chế để lời nói dứt khoát hơn."
+                )
+            else:
+                recommendations.append("Mức độ dùng từ đệm được kiểm soát tốt (ít xuất hiện âm đệm ngập ngừng ừm/à).")
+
+        # Camera facing ratio evaluation
+        if self.total_vision_frames > 0:
+            if contact_ratio < 75.0:
+                recommendations.append(f"Tỉ lệ hướng mặt về camera đạt {contact_ratio}%. Bạn có xu hướng quay đầu đi chỗ khác khi suy nghĩ. Hãy cố gắng hướng mặt về phía ống kính để tạo cảm giác tự tin và kết nối.")
+            else:
+                recommendations.append(f"Khả năng duy trì hướng mặt về camera rất tốt ({contact_ratio}%). Tạo cảm giác chuyên nghiệp và tập trung.")
+        else:
+            recommendations.append("Không ghi nhận dữ liệu camera trong phiên.")
 
         # Include suppressed alert events in timeline for auditing
         for supp in self.alert_engine.suppressed_alerts:
