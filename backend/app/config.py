@@ -40,11 +40,12 @@ class Settings(BaseModel):
     deviation_window_sec: float = 6.0
     deviation_trigger_sec: float = 5.0
     
-    # Alert & Cooldown Control
-    cooldown_seconds: float = 15.0
-    max_alerts_per_period: int = 3
-    alert_period_seconds: float = 300.0  # 5 minutes
-    alert_display_seconds: float = 3.0
+    # Alert & Cooldown Control (HCI Week 6 Unified Rules)
+    cooldown_seconds: float = float(os.getenv("COOLDOWN_SECONDS", "15.0"))
+    max_alerts_per_period: int = int(os.getenv("MAX_ALERTS_PER_PERIOD", "3"))
+    alert_period_seconds: float = float(os.getenv("ALERT_PERIOD_SECONDS", "300.0"))  # 5 minutes
+    alert_display_seconds: float = float(os.getenv("ALERT_DISPLAY_SECONDS", "3.0"))
+    alert_sound_enabled: bool = os.getenv("ALERT_SOUND_ENABLED", "false").lower() in ("1", "true", "yes")
 
     # LLM Settings
     llm_api_base_url: str = os.getenv("LLM_API_BASE_URL", "https://api.xah.io/v1")

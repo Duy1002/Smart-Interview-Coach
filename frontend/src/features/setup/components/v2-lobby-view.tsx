@@ -44,6 +44,12 @@ interface V2LobbyViewProps {
   canStart: boolean;
   connectionStatus: ConnectionStatus;
   onReconnect: () => Promise<boolean>;
+  activeSittingPosition?: 'center' | 'angled' | 'low_camera' | 'custom';
+  applySittingPosition?: (pos: 'center' | 'angled' | 'low_camera') => void;
+  activePreset?: 'standard' | 'strict' | 'relaxed' | 'custom';
+  setThresholdPreset?: (preset: 'standard' | 'strict' | 'relaxed') => void;
+  thresholds?: { yawThreshold: number; pitchThreshold: number; windowSeconds: number; deviationTriggerSeconds: number };
+  resetNeutral?: () => void;
 }
 
 export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
@@ -65,6 +71,12 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
     canStart,
     connectionStatus,
     onReconnect,
+    activeSittingPosition = 'center',
+    applySittingPosition,
+    activePreset = 'standard',
+    setThresholdPreset,
+    thresholds,
+    resetNeutral,
   } = props;
 
   const { theme } = useStudioTheme();
@@ -330,6 +342,143 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
             </div>
           </div>
         )}
+      </div>
+
+      {/* 3.5. THIẾT LẬP TƯ THẾ NGỒI & NGƯỠNG THAM KHẢO TRƯỚC PHỎNG VẤN */}
+      <div
+        style={{
+          backgroundColor: 'var(--studio-surface)',
+          borderColor: 'var(--studio-border)',
+        }}
+        className="w-full rounded-2xl border p-4 space-y-3 transition-colors"
+      >
+        <div className="flex items-center justify-between">
+          <div>
+            <span className="text-[11px] font-bold text-blue-400 uppercase tracking-wider block font-['JetBrains_Mono',monospace]">
+              BƯỚC 03 · HIỆU CHUẨN TƯ THẾ & NGƯỠNG THAM KHẢO
+            </span>
+            <span className="text-xs text-slate-300 font-medium">
+              Chọn vị trí ngồi thực tế và mức độ nhạy trước khi bắt đầu
+            </span>
+          </div>
+          <span className="text-[11px] text-slate-400 font-['JetBrains_Mono',monospace]">
+            {neutralCalibrated ? '✓ Đã thiết lập mốc' : 'Mặc định (0°, 0°)'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+          {/* Cột 1: Vị trí ngồi (3 vị trí) */}
+          <div className="space-y-2 p-3 rounded-xl bg-black/40 border border-white/5">
+            <span className="text-[11px] text-slate-300 font-semibold block">
+              1. Chọn vị trí ngồi của bạn:
+            </span>
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => applySittingPosition?.('center')}
+                className={`py-1.5 px-2 rounded-lg border text-center transition-all ${
+                  activeSittingPosition === 'center'
+                    ? 'bg-emerald-950/80 text-emerald-300 border-emerald-500 font-medium'
+                    : 'bg-black/50 text-slate-300 border-white/10 hover:bg-black/80'
+                }`}
+                title="Ngồi thẳng trực diện webcam (0°, 0°)"
+              >
+                1. Chính diện
+              </button>
+              <button
+                type="button"
+                onClick={() => applySittingPosition?.('angled')}
+                className={`py-1.5 px-2 rounded-lg border text-center transition-all ${
+                  activeSittingPosition === 'angled'
+                    ? 'bg-emerald-950/80 text-emerald-300 border-emerald-500 font-medium'
+                    : 'bg-black/50 text-slate-300 border-white/10 hover:bg-black/80'
+                }`}
+                title="Camera/laptop lệch một bên bàn (~18°)"
+              >
+                2. Lệch góc
+              </button>
+              <button
+                type="button"
+                onClick={() => applySittingPosition?.('low_camera')}
+                className={`py-1.5 px-2 rounded-lg border text-center transition-all ${
+                  activeSittingPosition === 'low_camera'
+                    ? 'bg-emerald-950/80 text-emerald-300 border-emerald-500 font-medium'
+                    : 'bg-black/50 text-slate-300 border-white/10 hover:bg-black/80'
+                }`}
+                title="Laptop để thấp hoặc tựa lưng ngửa nhẹ (~-12°)"
+              >
+                3. Cam thấp
+              </button>
+            </div>
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={calibrateNeutral}
+                disabled={!faceDetected}
+                className="text-[11px] py-1 px-3 rounded-lg bg-indigo-950/80 text-indigo-200 border border-indigo-600 hover:bg-indigo-900 transition-all disabled:opacity-50"
+              >
+                Đo góc ngồi hiện tại
+              </button>
+              {neutralCalibrated && (
+                <button
+                  type="button"
+                  onClick={resetNeutral}
+                  className="text-[11px] py-1 px-2.5 rounded-lg bg-black/40 text-slate-400 border border-white/10 hover:text-white"
+                >
+                  Đặt lại
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Cột 2: Ngưỡng tham khảo */}
+          <div className="space-y-2 p-3 rounded-xl bg-black/40 border border-white/5">
+            <span className="text-[11px] text-slate-300 font-semibold block">
+              2. Ngưỡng cảnh báo tham khảo (Yaw {thresholds?.yawThreshold || 25}° / Pitch {thresholds?.pitchThreshold || 20}°):
+            </span>
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => setThresholdPreset?.('standard')}
+                className={`py-1.5 px-2 rounded-lg border text-center transition-all ${
+                  activePreset === 'standard'
+                    ? 'bg-blue-950/80 text-blue-300 border-blue-500 font-medium'
+                    : 'bg-black/50 text-slate-300 border-white/10 hover:bg-black/80'
+                }`}
+                title="Chuẩn: Yaw 25°, Pitch 20°, Window 6s, Kích hoạt ≥5s"
+              >
+                Tiêu chuẩn (25°)
+              </button>
+              <button
+                type="button"
+                onClick={() => setThresholdPreset?.('strict')}
+                className={`py-1.5 px-2 rounded-lg border text-center transition-all ${
+                  activePreset === 'strict'
+                    ? 'bg-blue-950/80 text-blue-300 border-blue-500 font-medium'
+                    : 'bg-black/50 text-slate-300 border-white/10 hover:bg-black/80'
+                }`}
+                title="Nghiêm ngặt: Yaw 18°, Pitch 15°, Window 6s, Kích hoạt ≥5s"
+              >
+                Khắt khe (18°)
+              </button>
+              <button
+                type="button"
+                onClick={() => setThresholdPreset?.('relaxed')}
+                className={`py-1.5 px-2 rounded-lg border text-center transition-all ${
+                  activePreset === 'relaxed'
+                    ? 'bg-blue-950/80 text-blue-300 border-blue-500 font-medium'
+                    : 'bg-black/50 text-slate-300 border-white/10 hover:bg-black/80'
+                }`}
+                title="Linh hoạt: Yaw 30°, Pitch 25°, Window 6s, Kích hoạt ≥5s"
+              >
+                Linh hoạt (30°)
+              </button>
+            </div>
+            <p className="text-[10px] text-slate-400 pt-1 leading-relaxed">
+              💡 Ước lượng hướng đầu (Head Pose) làm ngưỡng tham khảo, không coi là gaze tracking chính xác.
+            </p>
+          </div>
+        </div>
       </div>
 
       {/* 4. CHỌN CHẾ ĐỘ PHẢN HỒI & NÚT BẮT ĐẦU FITTS'S LAW (BOTTOM CONTROLS) */}

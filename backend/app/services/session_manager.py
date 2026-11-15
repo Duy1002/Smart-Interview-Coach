@@ -27,9 +27,13 @@ class InterviewSession:
         # Vision tracking
         self.total_vision_frames: int = 0
         self.deviated_vision_frames: int = 0
+        self.unmeasurable_vision_frames: int = 0
         self.total_deviation_duration_sec: float = 0.0
         self.is_currently_deviated: bool = False
         self.deviation_started_at: float | None = None
+        self.vision_window_history: list[tuple[float, float, bool]] = []
+        self.last_vision_sample_time: float | None = None
+        self.last_vision_deviated: bool = False
         
         # Timeline events
         self.timeline_events: list[dict[str, Any]] = []
@@ -113,9 +117,35 @@ class InterviewSession:
             "alert": alert_to_send,
         }
 
-    def record_vision_metric(self, is_deviated: bool, yaw: float, pitch: float, face_detected: bool) -> dict[str, Any] | None:
-        """Process incoming vision data from client MediaPipe."""
-        t = round(self.elapsed_sec, 2)
+    def record_vision_metric(
+        self,
+        is_deviated: bool,
+        yaw: float,
+        pitch: float,
+        face_detected: bool,
+        landmarks_reliable: bool = True,
+        deviation_seconds: float | None = None,
+        timestamp: float | None = None,
+    ) -> dict[str, Any] | None:
+        """Process incoming vision data from client MediaPipe.
+        GATE: If face is lost or landmarks are unreliable (e.g. poor lighting),
+        do not infer deviation and do not trigger alerts.
+        SLIDING WINDOW: Alert only when accumulated deviation duration >= 5s out of 6s window.
+        A single frame will NOT trigger the alert.
+        """
+        t = round(self.elapsed_sec if timestamp is None else timestamp, 2)
+
+        # Gate check: Drop frame if face is missing or landmarks are not reliable
+        if not face_detected or not landmarks_reliable:
+            self.unmeasurable_vision_frames += 1
+            if self.is_currently_deviated:
+                self.is_currently_deviated = False
+                self.deviation_started_at = None
+            self.vision_window_history.clear()
+            self.last_vision_sample_time = None
+            self.last_vision_deviated = False
+            return None
+
         self.total_vision_frames += 1
         
         if is_deviated:
@@ -130,17 +160,48 @@ class InterviewSession:
                 self.total_deviation_duration_sec += dev_duration
                 self.deviation_started_at = None
 
-        if is_deviated:
+        # Sliding window calculation (6.0s window, 5.0s trigger)
+        window_duration = settings.deviation_window_sec
+        trigger_duration = settings.deviation_trigger_sec
+
+        if self.last_vision_sample_time is not None:
+            dt = t - self.last_vision_sample_time
+            if 0 < dt <= window_duration:
+                self.vision_window_history.append((self.last_vision_sample_time, t, self.last_vision_deviated))
+            else:
+                self.vision_window_history.clear()
+
+        self.last_vision_sample_time = t
+        self.last_vision_deviated = is_deviated
+
+        # Prune intervals outside [t - window_duration, t]
+        window_start = t - window_duration
+        self.vision_window_history = [
+            (start, end, was_dev) for (start, end, was_dev) in self.vision_window_history if end > window_start
+        ]
+
+        accumulated_deviation_sec = 0.0
+        for start, end, was_dev in self.vision_window_history:
+            if was_dev:
+                overlap_start = max(start, window_start)
+                overlap_end = min(end, t)
+                accumulated_deviation_sec += max(0.0, overlap_end - overlap_start)
+
+        if deviation_seconds is not None:
+            accumulated_deviation_sec = max(accumulated_deviation_sec, float(deviation_seconds))
+
+        # Alert ONLY on sustained deviation (>= 5s in 6s window), never single frame
+        if is_deviated and accumulated_deviation_sec >= trigger_duration:
             self.timeline_events.append({
                 "time": t,
                 "type": "vision_deviation",
-                "label": "Hướng mặt lệch khỏi camera",
-                "detail": f"Yaw: {yaw:+.1f}°, Pitch: {pitch:+.1f}°",
+                "label": "Hướng mặt lệch kéo dài",
+                "detail": f"Yaw: {yaw:+.1f}°, Pitch: {pitch:+.1f}°, Lệch: {accumulated_deviation_sec:.1f}s/{window_duration:.0f}s",
             })
             return self.alert_engine.evaluate_alert(
                 category="vision",
                 code="HEAD_DEVIATED",
-                message="Hãy hướng mắt và mặt về phía camera để duy trì tương tác tốt với người phỏng vấn nhé!",
+                message="Hãy hướng mặt về phía camera để duy trì tương tác tốt với người phỏng vấn nhé!",
                 session_elapsed_sec=t,
             )
         return None
@@ -181,9 +242,28 @@ class InterviewSession:
             recommendations.append("Số lượng từ đệm được kiểm soát rất tốt, cách diễn đạt mạch lạc.")
 
         if contact_ratio < 75.0:
-            recommendations.append(f"Tỉ lệ hướng về camera đạt {contact_ratio}%. Bạn hay quay đầu đi chỗ khác khi suy nghĩ. Hãy cố gắng duy trì ánh mắt hướng về ống kính.")
+            recommendations.append(f"Tỉ lệ hướng mặt về camera đạt {contact_ratio}%. Bạn có xu hướng quay đầu đi chỗ khác khi suy nghĩ. Hãy cố gắng hướng mặt về phía ống kính để tạo cảm giác tự tin và kết nối.")
         else:
-            recommendations.append(f"Khả năng duy trì giao tiếp mắt tuyệt vời ({contact_ratio}%). Tạo cảm giác rất chuyên nghiệp và tập trung.")
+            recommendations.append(f"Khả năng duy trì hướng mặt về camera rất tốt ({contact_ratio}%). Tạo cảm giác chuyên nghiệp và tập trung.")
+
+        # Include suppressed alert events in timeline for auditing
+        for supp in self.alert_engine.suppressed_alerts:
+            self.timeline_events.append({
+                "time": supp["timestamp"],
+                "type": "alert_suppressed",
+                "label": f"Cảnh báo bị chặn ({supp['code']})",
+                "detail": f"Lý do: {supp['reason']} - {supp['detail']}",
+            })
+
+        alerts_summary = {
+            "total_dispatched": self.alert_engine.total_alerts_dispatched,
+            "total_suppressed": len(self.alert_engine.suppressed_alerts),
+            "cooldown_seconds": settings.cooldown_seconds,
+            "max_alerts_per_period": settings.max_alerts_per_period,
+            "alert_sound_enabled": settings.alert_sound_enabled,
+            "dispatched": self.alert_engine.dispatched_alerts,
+            "suppressed": self.alert_engine.suppressed_alerts,
+        }
 
         return {
             "session_id": self.session_id,
@@ -203,4 +283,5 @@ class InterviewSession:
             "transcripts": self.transcripts,
             "timeline_events": sorted(self.timeline_events, key=lambda x: x["time"]),
             "recommendations": recommendations,
+            "alerts_summary": alerts_summary,
         }

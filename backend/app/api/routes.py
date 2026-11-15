@@ -63,7 +63,9 @@ def get_system_config():
         "vietnamese_fillers": settings.vietnamese_fillers,
         "cooldown_seconds": settings.cooldown_seconds,
         "max_alerts_per_period": settings.max_alerts_per_period,
+        "alert_period_seconds": settings.alert_period_seconds,
         "deviation_trigger_sec": settings.deviation_trigger_sec,
+        "alert_sound_enabled": settings.alert_sound_enabled,
     }
 
 

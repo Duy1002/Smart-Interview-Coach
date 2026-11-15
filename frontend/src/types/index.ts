@@ -22,6 +22,7 @@ export interface RealtimeAlert {
   code: string;
   message: string;
   timestamp: number;
+  sound?: boolean;
 }
 
 export interface SpeechSegment {

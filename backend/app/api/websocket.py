@@ -102,12 +102,17 @@ async def interview_websocket_endpoint(websocket: WebSocket):
                         yaw = float(payload.get("yaw", 0.0))
                         pitch = float(payload.get("pitch", 0.0))
                         face_detected = bool(payload.get("face_detected", True))
+                        landmarks_reliable = bool(payload.get("landmarks_reliable", face_detected))
+                        raw_dev_sec = payload.get("deviation_seconds")
+                        deviation_seconds = float(raw_dev_sec) if raw_dev_sec is not None else None
 
                         alert = session.record_vision_metric(
                             is_deviated=is_deviated,
                             yaw=yaw,
                             pitch=pitch,
                             face_detected=face_detected,
+                            landmarks_reliable=landmarks_reliable,
+                            deviation_seconds=deviation_seconds,
                         )
                         if alert:
                             await websocket.send_json({
