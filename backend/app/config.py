@@ -15,6 +15,8 @@ class Settings(BaseModel):
     stt_model: str = os.getenv("STT_MODEL", "gipformer-1.5")
     
     # Audio streaming parameters
+    silero_threshold: float = Field(default=float(os.getenv("SILERO_THRESHOLD", "0.5")), gt=0, lt=1)
+    silero_min_speech_sec: float = Field(default=float(os.getenv("SILERO_MIN_SPEECH_SEC", "0.12")), gt=0)
     audio_sample_rate: int = int(os.getenv("AUDIO_SAMPLE_RATE", "16000"))
     vad_silence_threshold_rms: float = float(os.getenv("VAD_SILENCE_RMS", "450.0"))
     vad_speech_start_chunks: int = int(os.getenv("VAD_START_CHUNKS", "2"))
@@ -22,6 +24,7 @@ class Settings(BaseModel):
     min_speech_duration_sec: float = float(os.getenv("MIN_SPEECH_DURATION_SEC", "0.8"))
     
     # Speech Metrics Thresholds
+    wpm_window_sec: float = Field(default=float(os.getenv("WPM_WINDOW_SEC", "7")), ge=5, le=20)
     target_wpm_min: float = float(os.getenv("TARGET_WPM_MIN", "110.0"))
     target_wpm_max: float = float(os.getenv("TARGET_WPM_MAX", "165.0"))
     wpm_slow_alert_threshold: float = float(os.getenv("WPM_SLOW_THRESHOLD", "90.0"))

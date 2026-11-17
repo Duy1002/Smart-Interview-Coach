@@ -42,20 +42,20 @@ class SpeechMetricsCalculator:
                 is_too_slow=False,
             )
 
-        # Detect phrase fillers first (e.g. "thì là")
-        fillers_found: list[str] = []
-        for phrase in self.phrase_fillers:
-            if phrase in text:
-                matches = text.count(phrase)
-                fillers_found.extend([phrase] * matches)
-
-        # Extract words
         raw_words = [w for w in _WORD_SPLIT.split(text) if w]
-        
-        # Check single-word fillers
-        for w in raw_words:
-            if w in self.single_word_fillers:
-                fillers_found.append(w)
+        # Match whole token sequences; tolerate punctuation/extra whitespace.
+        phrases = sorted((p.split() for p in self.phrase_fillers), key=len, reverse=True)
+        fillers_found: list[str] = []
+        index = 0
+        while index < len(raw_words):
+            phrase = next((p for p in phrases if raw_words[index:index + len(p)] == p), None)
+            if phrase:
+                fillers_found.append(" ".join(phrase))
+                index += len(phrase)
+            else:
+                if raw_words[index] in self.single_word_fillers:
+                    fillers_found.append(raw_words[index])
+                index += 1
 
         word_count = len(raw_words)
         

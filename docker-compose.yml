@@ -7,8 +7,9 @@ services:
       context: ./model-service
       dockerfile: Dockerfile
     container_name: smart_interview_model_service
-    ports:
-      - "8091:8091"
+    # Backend accesses STT on the Docker network; avoid host port conflicts.
+    expose:
+      - "8091"
     environment:
       - STT_VERSION=1.5
       - STT_QUANTIZE=fp32
@@ -33,6 +34,9 @@ services:
     environment:
       - STT_BASE_URL=http://model-service:8091
       - STT_MODEL=gipformer-1.5
+      - WPM_WINDOW_SEC=${WPM_WINDOW_SEC:-7}
+      - SILERO_THRESHOLD=${SILERO_THRESHOLD:-0.5}
+      - SILERO_MIN_SPEECH_SEC=${SILERO_MIN_SPEECH_SEC:-0.12}
       - TARGET_WPM_MIN=110.0
       - TARGET_WPM_MAX=165.0
       - COOLDOWN_SECONDS=15.0

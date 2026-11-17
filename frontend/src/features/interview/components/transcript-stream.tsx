@@ -60,6 +60,7 @@ export const TranscriptStream: React.FC<TranscriptStreamProps> = ({
               </div>
 
               <p className="text-slate-200">{seg.transcript}</p>
+              {seg.is_final === false && <small>Đang nhận dạng…</small>}
 
               {seg.fillers.length > 0 && (
                 <div className="text-[11px] text-amber-300/80 pt-1">

@@ -98,74 +98,80 @@ class UtteranceAccumulator:
         silence_threshold_rms: float = 450.0,
         silence_duration_sec: float = 0.65,
         min_speech_duration_sec: float = 0.75,
+        prefix_sec: float = 0.333,
+        tail_sec: float = 0.6,
+        max_segment_sec: float = 12.0,
+        speech_start_chunks: int = 2,
     ):
         self.sample_rate = sample_rate
         self.silence_threshold_rms = silence_threshold_rms
         self.silence_duration_sec = silence_duration_sec
         self.min_speech_duration_sec = min_speech_duration_sec
+        self.prefix_bytes = int(sample_rate * prefix_sec) * 2
+        self.tail_bytes = int(sample_rate * tail_sec) * 2
+        self.max_segment_sec = max_segment_sec
+        self.speech_start_chunks = speech_start_chunks
+        self.preroll = bytearray()
 
+        self._reset()
+
+    def _reset(self):
         self.buffer = bytearray()
         self.speech_chunks_count = 0
         self.is_speaking = False
-        self.silence_started_at: Optional[float] = None
-        self.speech_start_time: Optional[float] = None
+        self.voiced_samples = 0
+        self.silent_samples = 0
+        self.last_voice_end = 0
 
-    def push_chunk(self, pcm_chunk: bytes) -> Optional[tuple[bytes, float, float]]:
-        """
-        Feed a PCM16 chunk.
-        Returns (wav_bytes, duration_seconds, end_timestamp) if a speech segment is completed, else None.
-        """
-        now = time.time()
-        rms = pcm16_rms(pcm_chunk)
-        is_voiced = rms >= self.silence_threshold_rms
+    def _finish(self):
+        # Count classified voice only; preserved context is not active speech.
+        duration = self.voiced_samples / self.sample_rate
+        pcm = bytes(self.buffer[:self.last_voice_end + self.tail_bytes])
+        eligible = self.is_speaking and duration >= self.min_speech_duration_sec
+        self._reset()
+        if eligible:
+            return pcm16_to_wav(pcm, self.sample_rate), duration, time.time()
+        return None
 
-        if is_voiced:
-            if not self.is_speaking:
-                self.speech_chunks_count += 1
-                if self.speech_chunks_count >= 2:
-                    self.is_speaking = True
-                    self.speech_start_time = now
-            self.silence_started_at = None
+    def push_chunk(self, pcm_chunk: bytes, is_voice: bool | None = None) -> Optional[tuple[bytes, float, float]]:
+        """Return WAV, classified-voice duration, timestamp; WAV includes context.
+
+        Silence is measured in audio samples, independent of network/STT delays.
+        WebSocket supplies Silero decisions; RMS is retained for standalone callers.
+        """
+        pcm_chunk = pcm_chunk[:len(pcm_chunk) // 2 * 2]
+        if not pcm_chunk:
+            return None
+        samples = len(pcm_chunk) // 2
+        voiced = is_voice if is_voice is not None else pcm16_rms(pcm_chunk) >= self.silence_threshold_rms
+        if voiced:
+            if not self.buffer:
+                self.buffer.extend(self.preroll)
+                self.preroll.clear()
             self.buffer.extend(pcm_chunk)
+            self.last_voice_end = len(self.buffer)
+            self.voiced_samples += samples
+            self.speech_chunks_count += 1
+            self.is_speaking = self.speech_chunks_count >= self.speech_start_chunks
+            self.silent_samples = 0
+        elif not self.is_speaking:
+            # Discard isolated noise and never accumulate idle silence.
+            pending = self.buffer + pcm_chunk
+            self.preroll.extend(pending)
+            self.preroll = self.preroll[-self.prefix_bytes:] if self.prefix_bytes else bytearray()
+            self._reset()
         else:
-            if self.is_speaking:
-                self.buffer.extend(pcm_chunk)
-                if self.silence_started_at is None:
-                    self.silence_started_at = now
-                elif (now - self.silence_started_at) >= self.silence_duration_sec:
-                    # Speech segment ended due to silence
-                    pcm_data = bytes(self.buffer)
-                    duration_sec = len(pcm_data) / (self.sample_rate * 2)
-
-                    # Reset state
-                    self.buffer.clear()
-                    self.is_speaking = False
-                    self.speech_chunks_count = 0
-                    self.silence_started_at = None
-                    self.speech_start_time = None
-
-                    if duration_sec >= self.min_speech_duration_sec:
-                        wav = pcm16_to_wav(pcm_data, self.sample_rate)
-                        return wav, duration_sec, now
-            else:
-                self.speech_chunks_count = 0
-                # Keep a tiny ring buffer of lead-in audio if needed (e.g. 200ms)
-                if len(self.buffer) > self.sample_rate * 2 * 0.2:
-                    self.buffer = self.buffer[-(int(self.sample_rate * 2 * 0.2)):]
-                self.buffer.extend(pcm_chunk)
-
+            self.buffer.extend(pcm_chunk)
+            self.silent_samples += samples
+            if self.silent_samples / self.sample_rate >= self.silence_duration_sec:
+                return self._finish()
+        if self.is_speaking and len(self.buffer) / (self.sample_rate * 2) >= self.max_segment_sec:
+            context = bytes(self.buffer[-self.prefix_bytes:]) if self.prefix_bytes else b''
+            result = self._finish()
+            self.preroll = bytearray(context)
+            return result
         return None
 
     def flush(self) -> Optional[tuple[bytes, float, float]]:
-        """Flush remaining buffered speech upon session end."""
-        now = time.time()
-        if self.is_speaking and len(self.buffer) > 0:
-            pcm_data = bytes(self.buffer)
-            duration_sec = len(pcm_data) / (self.sample_rate * 2)
-            self.buffer.clear()
-            self.is_speaking = False
-            if duration_sec >= 0.5:
-                wav = pcm16_to_wav(pcm_data, self.sample_rate)
-                return wav, duration_sec, now
-        self.buffer.clear()
-        return None
+        """Apply the same minimum voiced duration at session end."""
+        return self._finish()

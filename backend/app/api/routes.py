@@ -19,10 +19,17 @@ stt_client = STTClient()
 @router.get("/health")
 async def health_check():
     stt_health = await stt_client.check_health()
+    from app.services.silero import _load_session
+    try:
+        _load_session()
+        vad_health = {"status": "ok", "engine": "silero", "sample_rate_hz": 16000}
+    except Exception:
+        vad_health = {"status": "unavailable", "engine": "silero"}
     return {
         "status": "ok",
         "service": "Smart Interview Coach Backend",
         "stt_service": stt_health,
+        "vad": vad_health,
     }
 
 

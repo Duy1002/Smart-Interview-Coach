@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -13,7 +14,7 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from gipformer_stt.recognizer import REPO_IDS, create_recognizer, resolve_model_paths, transcribe_pcm
+from gipformer_stt.recognizer import REPO_IDS, create_recognizer, resolve_model_paths
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("gipformer-stt")
@@ -25,6 +26,7 @@ STT_MODEL_DIR = os.getenv("STT_MODEL_DIR") or None
 STT_THREADS = int(os.getenv("STT_THREADS", "4"))
 STT_DECODING = os.getenv("STT_DECODING", "modified_beam_search")
 MODEL_ID = f"gipformer-{STT_VERSION}"
+decode_lock = asyncio.Lock()
 
 
 @asynccontextmanager
@@ -96,9 +98,17 @@ async def transcriptions(
     if samples.ndim > 1:
         samples = samples.mean(axis=1)
 
-    text = transcribe_pcm(app.state.recognizer, np.ascontiguousarray(samples), int(rate))
+    def decode():
+        stream = app.state.recognizer.create_stream()
+        stream.accept_waveform(int(rate), np.ascontiguousarray(samples))
+        app.state.recognizer.decode_streams([stream])
+        return stream.result.text, list(stream.result.tokens), list(stream.result.timestamps)
+    async with decode_lock:
+        text, tokens, timestamps = await asyncio.to_thread(decode)
     return JSONResponse({
         "text": text.strip().lower(),
         "language": language or "vi",
-        "model": model or MODEL_ID
+        "model": model or MODEL_ID,
+        "tokens": tokens,
+        "timestamps": timestamps
     })

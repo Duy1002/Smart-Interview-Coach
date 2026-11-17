@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from typing import Any
-from collections import Counter
+from collections import Counter, deque
 
 from app.config import settings
 from app.core.alert_engine import AlertEngine
@@ -23,7 +23,9 @@ class InterviewSession:
         self.total_words_count: int = 0
         self.transcripts: list[dict[str, Any]] = []
         self.detected_fillers: list[dict[str, Any]] = []
-        
+        self.recent_speech = deque()
+        self.timed_segments = {}
+
         # Vision tracking
         self.total_vision_frames: int = 0
         self.deviated_vision_frames: int = 0
@@ -37,13 +39,48 @@ class InterviewSession:
         # Alert Controller
         self.alert_engine = AlertEngine(mode=self.mode)
 
+    def replace_timed_segment(self, segment_id, words, spans):
+        self.timed_segments[segment_id] = (words, spans)
+
     @property
     def elapsed_sec(self) -> float:
         return max(0.0, time.time() - self.start_time)
 
-    def record_speech_segment(self, analysis: SpeechAnalysisResult) -> dict[str, Any]:
+    def current_wpm(self, now: float | None = None) -> dict[str, Any]:
+        now = self.elapsed_sec if now is None else now
+        cutoff = now - settings.wpm_window_sec
+        # STT can complete out of order: filter rather than assuming sorted arrival.
+        self.recent_speech = deque(item for item in self.recent_speech if item[1] > cutoff)
+        words = duration = 0.0
+        for start, end, count in self.recent_speech:
+            overlap = max(0.0, min(end, now) - max(start, cutoff))
+            if end > start:
+                words += count * overlap / (end - start)
+                duration += overlap
+        window_duration = min(max(now, 0.0), settings.wpm_window_sec)
+        for segment_id, (timed, spans) in list(self.timed_segments.items()):
+            if spans and max(end for _, end in spans) <= cutoff:
+                del self.timed_segments[segment_id]
+                continue
+            words += sum(cutoff < stamp <= now for _, stamp in timed)
+            duration += sum(max(0, min(end, now) - max(start, cutoff)) for start, end in spans)
+        return {"wpm": round(words * 60 / window_duration, 1) if window_duration > 0 and words > 0 else None,
+                "word_count": round(words, 3), "speaking_duration_sec": round(duration, 3),
+                "denominator_sec": window_duration, "rate_basis": "elapsed_window_including_pauses",
+                "window_sec": settings.wpm_window_sec, "window_end_sec": round(now, 3),
+                "timing_method": "stt_token_emission_times" if self.timed_segments else "no_current_tokens"}
+
+    def record_speech_segment(self, analysis: SpeechAnalysisResult, speech_spans: list[tuple[float, float]] | None = None, timed_segment_id: str | None = None) -> dict[str, Any]:
         """Record an analyzed speech utterance and return any real-time alert."""
         t = round(self.elapsed_sec, 2)
+        spans = speech_spans if speech_spans is not None else [(max(0, t - analysis.duration_sec), t)]
+        span_duration = sum(end - start for start, end in spans)
+        if span_duration > 0 and timed_segment_id is None:
+            for start, end in spans:
+                self.recent_speech.append((start, end, analysis.word_count * (end - start) / span_duration))
+        rolling = self.current_wpm()
+        rolling_wpm = rolling["wpm"] or 0.0
+        window_words = rolling["word_count"]
         self.total_speaking_duration_sec += analysis.duration_sec
         self.total_words_count += analysis.word_count
 
@@ -52,7 +89,9 @@ class InterviewSession:
             "transcript": analysis.transcript,
             "duration_sec": round(analysis.duration_sec, 2),
             "word_count": analysis.word_count,
-            "wpm": analysis.wpm,
+            "wpm": rolling_wpm,
+            "segment_wpm": analysis.wpm,
+            "wpm_window_sec": settings.wpm_window_sec,
             "fillers": analysis.fillers_found,
         }
         self.transcripts.append(segment_record)
@@ -71,6 +110,11 @@ class InterviewSession:
         # Evaluate real-time speech alerts
         alert_to_send = None
 
+        analysis = analysis._replace(
+            wpm=rolling_wpm,
+            is_too_fast=window_words >= 4 and rolling_wpm > settings.wpm_fast_alert_threshold,
+            is_too_slow=window_words >= 4 and rolling_wpm < settings.wpm_slow_alert_threshold,
+        )
         if analysis.is_too_fast:
             self.timeline_events.append({
                 "time": t,
@@ -167,7 +211,9 @@ class InterviewSession:
 
         # Actionable recommendations based on metrics
         recommendations = []
-        if avg_wpm < settings.target_wpm_min:
+        if not self.transcripts:
+            recommendations.append("Ch?a c? d? li?u l?i n?i ?? ??nh gi? t?c ??.")
+        elif avg_wpm < settings.target_wpm_min:
             recommendations.append("Tốc độ nói trung bình của bạn hơi chậm. Hãy luyện tập diễn đạt lưu loát và tự tin hơn.")
         elif avg_wpm > settings.target_wpm_max:
             recommendations.append("Bạn nói hơi nhanh so với mức chuẩn 120-150 WPM. Hãy ngắt câu hợp lý để nhà tuyển dụng dễ theo dõi ý tưởng.")

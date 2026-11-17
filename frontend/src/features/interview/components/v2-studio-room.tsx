@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { Question, RealtimeAlert, SessionMode, SpeechSegment } from '../../../types';
 import { ConnectionStatus } from '../../../hooks/useInterviewSession';
+import { useRecentWpm } from '../../../hooks/useRecentWpm';
 import { generateFollowup } from '../../../services/api';
 import { CalmAlertToast } from '../../../components/CalmAlertToast';
 import { AudioVisualizer } from '../../../components/AudioVisualizer';
@@ -40,6 +41,7 @@ interface V2StudioRoomProps {
   alertsEnabled: boolean;
   onAlertsEnabledChange: (enabled: boolean) => void;
   transcripts: SpeechSegment[];
+  liveWpm?: import('../../../types').LiveWpm | null;
   currentPose: { yaw: number; pitch: number; roll: number };
   faceDetected: boolean;
   visionReady: boolean;
@@ -66,7 +68,7 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
     activeAlert,
     alertsEnabled,
     onAlertsEnabledChange,
-    transcripts,
+    transcripts, liveWpm,
     faceDetected,
     deviationSeconds,
     neutralCalibrated,
@@ -146,7 +148,7 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   };
 
-  const latestWpm = transcripts.length > 0 ? transcripts[transcripts.length - 1].wpm : null;
+  const { wpm: latestWpm, windowSec: wpmWindowSec, emptyLabel: wpmEmptyLabel } = useRecentWpm(transcripts, liveWpm);
   const isEyeDeviated = deviationSeconds > 2.0;
 
   // Followup LLM with GPT-OSS-20B (ckey.vn failover)
@@ -327,7 +329,7 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
           {/* Over-video HUD: Tốc độ WPM góc trên bên phải */}
           <div className="absolute top-4 right-4 flex items-center gap-1.5 text-xs font-['JetBrains_Mono',monospace] bg-black/60 backdrop-blur-md px-3.5 py-1.5 rounded-full border border-white/10 text-white">
             <Gauge size={13} className="text-emerald-400" />
-            <span>{latestWpm !== null ? `${latestWpm} WPM` : '— WPM'}</span>
+            <span>{latestWpm !== null ? `${latestWpm} WPM · ${wpmWindowSec}s gần đây` : `— · ${wpmEmptyLabel}`}</span>
           </div>
 
           {/* Over-video HUD: Ánh mắt & Trạng thái phía dưới */}
@@ -403,6 +405,7 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
                 className="text-sm font-medium leading-relaxed italic"
               >
                 “{transcripts[transcripts.length - 1].transcript}”
+                {transcripts[transcripts.length - 1].is_final === false && <span className="ml-2 text-xs not-italic opacity-60">Đang nhận dạng…</span>}
               </p>
             ) : (
               <p

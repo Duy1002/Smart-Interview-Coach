@@ -168,7 +168,7 @@ export function App() {
 
   const {
     isConnected, isInSession, connectionStatus, connectionError, activeAlert, alertsEnabled, setAlertsEnabled,
-    transcripts, startSession, sendAudioChunk, sendVisionMetric, stopSession, reconnect,
+    liveWpm, transcripts, startSession, sendAudioChunk, sendVisionMetric, stopSession, reconnect,
   } = useInterviewSession({ onSummaryReceived: onSummary });
 
   const handlePcmChunk = useCallback((pcm: ArrayBuffer) => {
@@ -320,7 +320,7 @@ export function App() {
                 activeAlert={activeAlert}
                 alertsEnabled={alertsEnabled}
                 onAlertsEnabledChange={setAlertsEnabled}
-                transcripts={transcripts}
+                transcripts={transcripts} liveWpm={isConnected && isInSession ? liveWpm : null}
                 currentPose={currentPose}
                 faceDetected={faceDetected}
                 visionReady={isMediaPipeReady}
@@ -426,7 +426,7 @@ export function App() {
             <LiveSession
               questions={questions} mode={selectedMode} scenario={selectedScenario} audioLevel={audioLevel}
               activeAlert={activeAlert} alertsEnabled={alertsEnabled} onAlertsEnabledChange={setAlertsEnabled}
-              transcripts={transcripts} currentPose={currentPose} faceDetected={faceDetected} visionReady={isMediaPipeReady} visionError={visionError}
+              transcripts={transcripts} liveWpm={isConnected && isInSession ? liveWpm : null} currentPose={currentPose} faceDetected={faceDetected} visionReady={isMediaPipeReady} visionError={visionError}
               deviationSeconds={deviationSeconds} neutralCalibrated={neutralPose !== null} calibrateNeutral={calibrateNeutral}
               resetNeutral={resetNeutral} startVideoTracking={startTracking} stopVideoTracking={stopTracking}
               onFinish={handleFinishInterview} onReturnToSetup={handleReturnToSetup}

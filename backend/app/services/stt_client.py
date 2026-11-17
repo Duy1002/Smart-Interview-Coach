@@ -14,6 +14,16 @@ logger = logging.getLogger("stt-client")
 
 
 class STTClient:
+    async def transcribe_details(self, wav_bytes: bytes) -> dict:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            response = await client.post(
+                f"{self.base_url}/v1/audio/transcriptions",
+                files={"file": ("speech.wav", wav_bytes, "audio/wav")},
+                data={"language": "vi", "model": self.model},
+            )
+            response.raise_for_status()
+            return response.json()
+
     def __init__(self, base_url: str | None = None, model: str | None = None):
         self.base_url = (base_url or settings.stt_base_url).rstrip("/")
         self.model = model or settings.stt_model

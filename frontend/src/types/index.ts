@@ -1,4 +1,13 @@
+export interface LiveWpm { wpm: number | null; window_sec: number; }
 export type SessionMode = 'A' | 'B';
+
+export interface WebSocketEnvelope<T = unknown> {
+  type: 'start_session' | 'session_started' | 'audio_chunk' | 'vision_metric' | 'speech_segment' | 'realtime_alert' | 'stop_session' | 'session_summary' | 'error' | 'wpm_update';
+  session_id: string | null;
+  /** Unix epoch timestamp in milliseconds. */
+  timestamp_ms: number;
+  data: T;
+}
 
 export interface Question {
   id: string;
@@ -25,6 +34,11 @@ export interface RealtimeAlert {
 }
 
 export interface SpeechSegment {
+  segment_id?: string;
+  revision?: number;
+  is_final?: boolean;
+  segment_wpm?: number;
+  wpm_window_sec?: number;
   timestamp: number;
   transcript: string;
   duration_sec: number;

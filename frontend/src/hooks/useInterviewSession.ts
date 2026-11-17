@@ -1,5 +1,6 @@
 import { useRef, useState, useCallback, useEffect } from 'react';
-import { RealtimeAlert, SessionMode, SessionSummary, SpeechSegment } from '../types';
+import { LiveWpm, RealtimeAlert, SessionMode, SessionSummary, SpeechSegment } from '../types';
+import { updateTranscript } from '../utils/transcriptUpdates';
 
 export type ConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'disconnected' | 'error';
 
@@ -18,6 +19,8 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
   const [transcripts, setTranscripts] = useState<SpeechSegment[]>([]);
   const [sessionSummary, setSessionSummary] = useState<SessionSummary | null>(null);
 
+  const [liveWpm, setLiveWpm] = useState<LiveWpm | null>(null);
+
   const socketRef = useRef<WebSocket | null>(null);
   const connectPromiseRef = useRef<Promise<boolean> | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
@@ -28,6 +31,7 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
   const shouldReconnectRef = useRef(true);
   const reconnectAttemptsRef = useRef(0);
   const inSessionRef = useRef(false);
+  const sessionIdRef = useRef<string | null>(null);
   const alertsEnabledRef = useRef(true);
   const onSummaryReceivedRef = useRef(onSummaryReceived);
   const lastVisionSendTimeRef = useRef(0);
@@ -79,6 +83,8 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
             const msg = JSON.parse(event.data);
             const { type, data } = msg;
             if (type === 'session_started') {
+              setLiveWpm(null);
+              sessionIdRef.current = msg.session_id ?? data?.session_id ?? null;
               inSessionRef.current = true;
               setIsInSession(true);
               setTranscripts([]);
@@ -86,8 +92,10 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
               startAckRef.current?.(true);
               startAckRef.current = null;
               if (startAckTimerRef.current) window.clearTimeout(startAckTimerRef.current);
+            } else if (type === 'wpm_update') {
+              setLiveWpm(data as LiveWpm);
             } else if (type === 'speech_segment') {
-              setTranscripts((prev) => [...prev, data as SpeechSegment]);
+              setTranscripts((prev) => updateTranscript(prev, data as SpeechSegment));
             } else if (type === 'realtime_alert') {
               if (alertsEnabledRef.current) {
                 setActiveAlert(data as RealtimeAlert);
@@ -95,11 +103,14 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
                 alertTimeoutRef.current = window.setTimeout(() => setActiveAlert(null), 3500);
               }
             } else if (type === 'session_summary') {
+              setTranscripts((data as SessionSummary).transcripts);
               inSessionRef.current = false;
               setIsInSession(false);
               setSessionSummary(data as SessionSummary);
               shouldReconnectRef.current = false;
               onSummaryReceivedRef.current?.(data as SessionSummary);
+            } else if (type === 'error') {
+              setConnectionError(typeof data?.message === 'string' ? data.message : 'WebSocket backend trả về lỗi.');
             }
           } catch (error) {
             console.error('Error parsing WebSocket message:', error);
@@ -173,12 +184,18 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
         if (socketRef.current?.readyState === WebSocket.OPEN) socketRef.current.send(JSON.stringify({ type: 'stop_session' }));
         resolve(false);
       }, 10000);
-      socket.send(JSON.stringify({ type: 'start_session', mode }));
+      const sessionId = crypto.randomUUID();
+      sessionIdRef.current = sessionId;
+      socket.send(JSON.stringify({ type: 'start_session', session_id: sessionId, timestamp_ms: Date.now(), data: { mode } }));
     });
   }, [connect]);
 
   const sendAudioChunk = useCallback((pcmChunk: ArrayBuffer) => {
-    if (socketRef.current?.readyState === WebSocket.OPEN && inSessionRef.current) socketRef.current.send(pcmChunk);
+    const socket = socketRef.current;
+    if (socket?.readyState === WebSocket.OPEN && inSessionRef.current && sessionIdRef.current) {
+      socket.send(JSON.stringify({ type: 'audio_chunk', session_id: sessionIdRef.current, timestamp_ms: Date.now(), data: { encoding: 'pcm_s16le', sample_rate_hz: 16000, channels: 1, byte_length: pcmChunk.byteLength } }));
+      socket.send(pcmChunk);
+    }
   }, []);
 
   const sendVisionMetric = useCallback((metric: { is_deviated: boolean; yaw: number; pitch: number; face_detected: boolean }) => {
@@ -188,14 +205,14 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
       lastVisionSendTimeRef.current = now;
       lastDeviationRef.current = metric.is_deviated;
       if (socketRef.current?.readyState === WebSocket.OPEN && inSessionRef.current) {
-        socketRef.current.send(JSON.stringify({ type: 'vision_metric', ...metric }));
+        socketRef.current.send(JSON.stringify({ type: 'vision_metric', session_id: sessionIdRef.current, timestamp_ms: Date.now(), data: metric }));
       }
     }
   }, []);
 
   const stopSession = useCallback(() => {
     if (socketRef.current?.readyState === WebSocket.OPEN && inSessionRef.current) {
-      socketRef.current.send(JSON.stringify({ type: 'stop_session' }));
+      socketRef.current.send(JSON.stringify({ type: 'stop_session', session_id: sessionIdRef.current, timestamp_ms: Date.now(), data: {} }));
     }
   }, []);
 
@@ -219,6 +236,7 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
   }, [connect]);
 
   return {
+    liveWpm,
     isConnected,
     isInSession,
     connectionStatus,

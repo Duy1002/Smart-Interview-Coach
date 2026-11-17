@@ -5,6 +5,7 @@ import { AudioVisualizer } from './AudioVisualizer';
 import { CalmAlertToast } from './CalmAlertToast';
 import { generateFollowup } from '../services/api';
 import { ConnectionStatus } from '../hooks/useInterviewSession';
+import { useRecentWpm } from '../hooks/useRecentWpm';
 
 interface LiveSessionProps {
   questions: Question[];
@@ -15,6 +16,7 @@ interface LiveSessionProps {
   alertsEnabled: boolean;
   onAlertsEnabledChange: (enabled: boolean) => void;
   transcripts: SpeechSegment[];
+  liveWpm?: import('../types').LiveWpm | null;
   currentPose: { yaw: number; pitch: number; roll: number };
   faceDetected: boolean;
   visionReady: boolean;
@@ -36,7 +38,7 @@ interface LiveSessionProps {
 export const LiveSession: React.FC<LiveSessionProps> = (props) => {
   const {
     questions, mode, scenario, audioLevel, activeAlert, alertsEnabled, onAlertsEnabledChange,
-    transcripts, currentPose, faceDetected, visionReady, visionError, deviationSeconds, neutralCalibrated,
+    transcripts, liveWpm, currentPose, faceDetected, visionReady, visionError, deviationSeconds, neutralCalibrated,
     calibrateNeutral, resetNeutral, startVideoTracking, stopVideoTracking, onFinish, onReturnToSetup,
     connectionStatus, isConnected, connectionError, onReconnect,
   } = props;
@@ -83,7 +85,7 @@ export const LiveSession: React.FC<LiveSessionProps> = (props) => {
 
   const currentQuestion = questions[currentQuestionIdx];
   const totalFillers = transcripts.reduce((total, segment) => total + (segment.fillers?.length || 0), 0);
-  const latestWpm = transcripts.length ? transcripts[transcripts.length - 1].wpm : null;
+  const { wpm: latestWpm, windowSec: wpmWindowSec, emptyLabel: wpmEmptyLabel } = useRecentWpm(transcripts, liveWpm);
   const formatTime = (seconds: number) => `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
   const connectionLabel = connectionStatus === 'connected' ? 'Đã kết nối' : connectionStatus === 'connecting' ? 'Đang kết nối' : connectionStatus === 'reconnecting' ? 'Đang thử kết nối lại' : 'Mất kết nối';
 
@@ -141,7 +143,7 @@ export const LiveSession: React.FC<LiveSessionProps> = (props) => {
       )}
 
       <div className="live-metrics-strip">
-        <div className="metric-chip"><span>WPM gần nhất</span><strong>{latestWpm === null ? '—' : latestWpm}</strong></div>
+        <div className="metric-chip"><span>{latestWpm === null ? wpmEmptyLabel : `WPM · ${wpmWindowSec}s gần đây`}</span><strong>{latestWpm === null ? '—' : latestWpm}</strong></div>
         <div className="metric-chip"><span>Từ đệm nhận dạng</span><strong>{transcripts.length ? totalFillers : '—'}</strong></div>
         <div className="metric-chip"><span>Hướng mặt</span><strong>{!visionReady ? 'Đang tải' : faceDetected ? 'Đã thấy mặt' : 'Chưa thấy mặt'}</strong></div>
         <div className="metric-chip audio-chip"><span>Microphone</span><AudioVisualizer level={audioLevel} isRecording={isConnected} /></div>

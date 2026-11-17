@@ -18,6 +18,7 @@ export function useAudioRecorder(onPcmChunk?: (pcm: ArrayBuffer) => void) {
           sampleRate: 16000,
           echoCancellation: true,
           noiseSuppression: true,
+          autoGainControl: true,
         },
       });
       mediaStreamRef.current = stream;
