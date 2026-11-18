@@ -16,6 +16,7 @@ class InterviewSession:
         self.session_id = session_id
         self.mode = mode.upper()  # "A" (no live alerts) or "B" (live alerts)
         self.start_time: float = time.time()
+        self.end_time: float | None = None
         self.is_active: bool = True
         
         # Audio & Speech tracking
@@ -44,7 +45,11 @@ class InterviewSession:
 
     @property
     def elapsed_sec(self) -> float:
-        return max(0.0, time.time() - self.start_time)
+        return max(0.0, (self.end_time if self.end_time is not None else time.time()) - self.start_time)
+
+    def finish_capture(self):
+        if self.end_time is None:
+            self.end_time = time.time()
 
     def current_wpm(self, now: float | None = None) -> dict[str, Any]:
         now = self.elapsed_sec if now is None else now
@@ -194,8 +199,8 @@ class InterviewSession:
         self.is_active = False
         total_session_duration = round(self.elapsed_sec, 1)
 
-        # Calculate average WPM
-        duration_minutes = (self.total_speaking_duration_sec / 60.0) if self.total_speaking_duration_sec > 0 else 0.0
+        # Include pauses in the response session; exclude final STT processing wait.
+        duration_minutes = self.elapsed_sec / 60.0
         avg_wpm = round(self.total_words_count / duration_minutes, 1) if duration_minutes > 0 else 0.0
 
         # Calculate Gaze / Facing ratio
@@ -212,7 +217,7 @@ class InterviewSession:
         # Actionable recommendations based on metrics
         recommendations = []
         if not self.transcripts:
-            recommendations.append("Ch?a c? d? li?u l?i n?i ?? ??nh gi? t?c ??.")
+            recommendations.append("Chưa có dữ liệu lời nói để đánh giá tốc độ.")
         elif avg_wpm < settings.target_wpm_min:
             recommendations.append("Tốc độ nói trung bình của bạn hơi chậm. Hãy luyện tập diễn đạt lưu loát và tự tin hơn.")
         elif avg_wpm > settings.target_wpm_max:
@@ -238,6 +243,7 @@ class InterviewSession:
             "total_speaking_duration_sec": round(self.total_speaking_duration_sec, 1),
             "total_words_count": self.total_words_count,
             "average_wpm": avg_wpm,
+            "average_wpm_basis": "session_elapsed_including_pauses",
             "target_wpm_range": [settings.target_wpm_min, settings.target_wpm_max],
             "gaze_contact_percentage": contact_ratio,
             "fillers": {

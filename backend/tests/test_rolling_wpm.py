@@ -5,6 +5,19 @@ from app.services.speech_metrics import SpeechMetricsCalculator
 
 
 class RollingWpmTests(unittest.TestCase):
+    def test_summary_includes_pauses_excludes_final_decode_wait(self):
+        with patch('app.services.session_manager.time.time', return_value=1000) as clock:
+            session = InterviewSession('summary', 'A')
+            session.total_words_count = 20
+            session.total_speaking_duration_sec = 10
+            clock.return_value = 1015
+            session.finish_capture()
+            clock.return_value = 1020
+            summary = session.generate_summary()
+            self.assertEqual(summary['average_wpm'], 80)
+            self.assertEqual(summary['total_duration_sec'], 15)
+            self.assertEqual(summary['total_speaking_duration_sec'], 10)
+
     def setUp(self):
         # Preserve explicit coverage of the original 20-second configuration.
         self.window_patch = patch('app.services.session_manager.settings.wpm_window_sec', 20)

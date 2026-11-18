@@ -243,6 +243,8 @@ async def interview_websocket_endpoint(websocket: WebSocket):
                         pending_audio = payload
 
                 elif msg_type == "stop_session":
+                    if session:
+                        session.finish_capture()
                     logger.info("Stop session requested for: %s", session_id)
                     before_length = len(vad_accumulator.buffer)
                     remaining = vad_accumulator.flush()
