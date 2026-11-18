@@ -32,6 +32,9 @@ export interface RealtimeAlert {
   message: string;
   timestamp: number;
   sound?: boolean;
+  related_segment_id?: string;
+  occurred_at_sec?: number;
+  dispatched_at_sec?: number;
 }
 
 export interface SpeechSegment {
@@ -41,6 +44,9 @@ export interface SpeechSegment {
   segment_wpm?: number;
   wpm_window_sec?: number;
   timestamp: number;
+  speech_start_sec?: number;
+  speech_end_sec?: number;
+  processed_at_sec?: number;
   transcript: string;
   duration_sec: number;
   word_count: number;
@@ -50,9 +56,30 @@ export interface SpeechSegment {
 
 export interface TimelineEvent {
   time: number;
+  occurred_at_sec?: number;
+  dispatched_at_sec?: number;
   type: string;
   label: string;
   detail: string;
+  related_segment_id?: string;
+}
+
+export interface SttFailedSegment {
+  segment_id: string;
+  speech_start_sec: number;
+  speech_end_sec: number;
+  failed_at_sec: number;
+  error_code: string;
+}
+
+export interface DataCompleteness {
+  has_speech: boolean;
+  has_vision: boolean;
+  stt_failed_count: number;
+  stt_failed_segments: SttFailedSegment[];
+  valid_vision_frames: number;
+  unmeasurable_vision_frames: number;
+  is_partial: boolean;
 }
 
 export interface SessionSummary {
@@ -61,16 +88,41 @@ export interface SessionSummary {
   total_duration_sec: number;
   total_speaking_duration_sec: number;
   total_words_count: number;
-  average_wpm: number;
+  average_wpm: number | null;
+  average_wpm_basis?: string;
   target_wpm_range: [number, number];
-  gaze_contact_percentage: number;
+  gaze_contact_percentage: number | null;
   fillers: {
     total_count: number;
     rate_per_min: number;
+    ratio_pct?: number | null;
     breakdown: Record<string, number>;
-    instances: Array<{ timestamp: number; word: string }>;
+    instances: Array<{ timestamp: number; word: string; related_segment_id?: string }>;
   };
   transcripts: SpeechSegment[];
   timeline_events: TimelineEvent[];
   recommendations: string[];
+  alerts_summary?: {
+    total_dispatched: number;
+    total_suppressed: number;
+    cooldown_seconds: number;
+    max_alerts_per_period: number;
+    alert_sound_enabled: boolean;
+    dispatched: Array<Record<string, unknown>>;
+    suppressed: Array<Record<string, unknown>>;
+  };
+  data_completeness?: DataCompleteness;
+}
+
+export type IssueSeverity = 'critical' | 'warning' | 'info';
+export type IssueActionKey = 'reconnect' | 'check_mic' | 'finish' | 'view_partial' | 'return_setup';
+
+export interface SystemIssue {
+  code: 'WS_DISCONNECTED' | 'WS_RECONNECTING' | 'MIC_UNAVAILABLE' | 'STT_FAILED' | 'STT_DELAYED' | 'VISION_UNRELIABLE' | 'REPORT_TIMEOUT';
+  priority: number;
+  severity: IssueSeverity;
+  what: string;
+  systemAction: string;
+  userActions?: Array<{ label: string; actionKey: IssueActionKey }>;
+  timestampMs: number;
 }

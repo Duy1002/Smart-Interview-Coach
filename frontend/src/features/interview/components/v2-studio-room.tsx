@@ -21,11 +21,12 @@ import {
   WifiOff,
   Zap,
 } from 'lucide-react';
-import { Question, RealtimeAlert, SessionMode, SpeechSegment } from '../../../types';
+import { IssueActionKey, Question, RealtimeAlert, SessionMode, SpeechSegment, SystemIssue } from '../../../types';
 import { ConnectionStatus } from '../../../hooks/useInterviewSession';
 import { useRecentWpm } from '../../../hooks/useRecentWpm';
 import { generateFollowup } from '../../../services/api';
 import { CalmAlertToast } from '../../../components/CalmAlertToast';
+import { SystemIssueBanner } from '../../../components/SystemIssueBanner';
 import { AudioVisualizer } from '../../../components/AudioVisualizer';
 import { Button } from '../../../components/ui/button';
 import { Badge } from '../../../components/ui/badge';
@@ -60,6 +61,10 @@ interface V2StudioRoomProps {
   connectionStatus: ConnectionStatus;
   isConnected: boolean;
   connectionError: string | null;
+  reconnectAttempt?: number;
+  sttErrorCount?: number;
+  lastSttError?: string | null;
+  onViewPartial?: () => void;
   onReconnect: () => Promise<boolean>;
   activeSittingPosition?: 'center' | 'angled' | 'low_camera' | 'custom';
   applySittingPosition?: (pos: 'center' | 'angled' | 'low_camera') => void;
@@ -90,7 +95,14 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
     startVideoTracking,
     stopVideoTracking,
     onFinish,
+    onReturnToSetup,
+    connectionStatus,
     isConnected,
+    reconnectAttempt = 0,
+    sttErrorCount = 0,
+    lastSttError = null,
+    onViewPartial,
+    onReconnect,
     activeSittingPosition = 'center',
     applySittingPosition,
     activePreset = 'standard',
@@ -108,12 +120,31 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
   const [isLoadingFollowup, setIsLoadingFollowup] = useState(false);
   const [cameraError, setCameraError] = useState(false);
   const [showCalibrationPanel, setShowCalibrationPanel] = useState(false);
+  const [micSilentSeconds, setMicSilentSeconds] = useState(0);
+  const [micPermissionError, setMicPermissionError] = useState(false);
 
   // Timer
   useEffect(() => {
     const t = setInterval(() => setElapsed((v) => v + 1), 1000);
     return () => clearInterval(t);
   }, []);
+
+  // N17: Monitor microphone silence or hardware mute (audioLevel <= 1 continuously)
+  useEffect(() => {
+    if (!isConnected) {
+      setMicSilentSeconds(0);
+      return;
+    }
+    if (audioLevel > 2) {
+      setMicSilentSeconds(0);
+      setMicPermissionError(false);
+      return;
+    }
+    const t = setInterval(() => {
+      setMicSilentSeconds((s) => s + 1);
+    }, 1000);
+    return () => clearInterval(t);
+  }, [audioLevel, isConnected]);
 
   // Keyboard shortcut: Spacebar to finish current question & next
   useEffect(() => {
@@ -193,6 +224,94 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
     }
   };
 
+  // N17: Build prioritized active system issues
+  const activeIssues: SystemIssue[] = [];
+  if (connectionStatus === 'reconnecting') {
+    activeIssues.push({
+      code: 'WS_RECONNECTING',
+      priority: 1,
+      severity: 'warning',
+      what: 'Kết nối tới máy chủ đang gián đoạn',
+      systemAction: `Đang thử kết nối lại (lần ${Math.max(1, reconnectAttempt)}/3)... Dữ liệu đã ghi trước đó vẫn được giữ nguyên.`,
+      userActions: [{ label: 'Thử lại ngay', actionKey: 'reconnect' }],
+      timestampMs: Date.now(),
+    });
+  } else if (!isConnected) {
+    activeIssues.push({
+      code: 'WS_DISCONNECTED',
+      priority: 1,
+      severity: 'critical',
+      what: 'Mất kết nối tới máy chủ xử lý',
+      systemAction: 'Phiên đang ghi dở không thể tiếp tục ghi nhận thêm dữ liệu mới.',
+      userActions: [
+        { label: 'Thử kết nối lại', actionKey: 'reconnect' },
+        ...(transcripts.length > 0 && onViewPartial ? [{ label: 'Xem kết quả đã có', actionKey: 'view_partial' as IssueActionKey }] : []),
+        { label: 'Về thiết lập', actionKey: 'return_setup' },
+      ],
+      timestampMs: Date.now(),
+    });
+  }
+
+  if (micPermissionError || micSilentSeconds >= 12) {
+    activeIssues.push({
+      code: 'MIC_UNAVAILABLE',
+      priority: 2,
+      severity: 'warning',
+      what: 'Không nhận được âm thanh từ micro',
+      systemAction: 'Chỉ số tốc độ nói và phụ đề đang tạm ngừng cập nhật cho đến khi có tín hiệu âm thanh.',
+      userActions: [
+        { label: 'Kiểm tra quyền micro', actionKey: 'check_mic' },
+        { label: 'Kết thúc phiên', actionKey: 'finish' },
+      ],
+      timestampMs: Date.now(),
+    });
+  }
+
+  if (sttErrorCount > 0 && lastSttError) {
+    activeIssues.push({
+      code: 'STT_FAILED',
+      priority: 3,
+      severity: 'info',
+      what: `Có ${sttErrorCount} đoạn âm thanh chưa nhận dạng được`,
+      systemAction: 'Đoạn bị ảnh hưởng chưa được tính vào báo cáo đầy đủ; hệ thống vẫn tiếp tục nghe các câu tiếp theo.',
+      timestampMs: Date.now(),
+    });
+  }
+
+  if (cameraError || !landmarksReliable) {
+    activeIssues.push({
+      code: 'VISION_UNRELIABLE',
+      priority: 4,
+      severity: 'info',
+      what: cameraError ? 'Không mở được camera' : 'Tạm thời không đo được hướng đầu',
+      systemAction: 'Phần ghi âm và phân tích giọng nói vẫn hoạt động bình thường. Hãy kiểm tra ánh sáng hoặc đưa khuôn mặt vào giữa khung hình.',
+      timestampMs: Date.now(),
+    });
+  }
+
+  const hasBlockingIssue = activeIssues.some((i) => i.priority <= 2);
+
+  const handleIssueAction = async (actionKey: IssueActionKey) => {
+    if (actionKey === 'reconnect') {
+      await onReconnect();
+    } else if (actionKey === 'check_mic') {
+      try {
+        const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+        s.getTracks().forEach((t) => t.stop());
+        setMicPermissionError(false);
+        setMicSilentSeconds(0);
+      } catch {
+        setMicPermissionError(true);
+      }
+    } else if (actionKey === 'finish') {
+      onFinish();
+    } else if (actionKey === 'view_partial') {
+      onViewPartial?.();
+    } else if (actionKey === 'return_setup') {
+      onReturnToSetup();
+    }
+  };
+
   return (
     <div
       style={{
@@ -201,7 +320,7 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
       }}
       className="min-h-screen font-['Plus_Jakarta_Sans',sans-serif] flex flex-col justify-between select-none transition-colors duration-300"
     >
-      <CalmAlertToast alert={alertsEnabled ? activeAlert : null} />
+      <CalmAlertToast alert={alertsEnabled && !hasBlockingIssue ? activeAlert : null} />
 
       {/* 1. TOP COCKPIT BAR */}
       <header
@@ -295,6 +414,9 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
 
       {/* 2. CENTER IMMERSIVE STAGE: CÂU HỎI & HERO VIDEO LỚN TRUNG TÂM */}
       <main className="max-w-4xl mx-auto w-full flex-1 flex flex-col justify-center px-6 py-4 space-y-6">
+        {/* N17: Single Prioritized & Coalesced System Issue Banner */}
+        <SystemIssueBanner issues={activeIssues} onAction={handleIssueAction} />
+
         {/* CINEMA HEADLINE PROMPT */}
         <div className="text-center space-y-2">
           <div className="inline-flex items-center gap-2">

@@ -167,7 +167,8 @@ export function App() {
   }, []);
 
   const {
-    isConnected, isInSession, connectionStatus, connectionError, activeAlert, alertsEnabled, setAlertsEnabled,
+    isConnected, isInSession, connectionStatus, connectionError, reconnectAttempt, sttErrorCount, lastSttError,
+    activeAlert, alertsEnabled, setAlertsEnabled,
     liveWpm, transcripts, startSession, sendAudioChunk, sendVisionMetric, stopSession, reconnect,
   } = useInterviewSession({ onSummaryReceived: onSummary });
 
@@ -233,7 +234,7 @@ export function App() {
     stopRecording();
     stopTracking();
     if (!isConnected) {
-      setReportMessage('Kết nối backend đã mất trước khi có thể gửi yêu cầu tổng kết.');
+      setReportMessage('Kết nối tới máy chủ đã mất trước khi hoàn tất tổng hợp báo cáo.');
       setCurrentStep('report-error');
       return;
     }
@@ -241,9 +242,60 @@ export function App() {
     stopSession();
     if (reportTimerRef.current) window.clearTimeout(reportTimerRef.current);
     reportTimerRef.current = window.setTimeout(() => {
-      setReportMessage('Đã hết thời gian chờ session_summary từ backend.');
+      setReportMessage('Quá thời gian chờ tổng hợp báo cáo từ máy chủ. Bạn có thể xem dữ liệu đã ghi nhận được hoặc thử lại.');
       setCurrentStep((step) => step === 'report-loading' ? 'report-error' : step);
-    }, 12000);
+    }, 15000);
+  };
+
+  const handleViewPartialReport = () => {
+    if (reportTimerRef.current) window.clearTimeout(reportTimerRef.current);
+    const finalSegs = transcripts.filter((s) => s.is_final !== false && s.transcript.trim().length > 0);
+    const totalWords = finalSegs.reduce((acc, s) => acc + (s.word_count || 0), 0);
+    const totalSpeakingSec = finalSegs.reduce((acc, s) => acc + (s.duration_sec || 0), 0);
+    const fillerBreakdown: Record<string, number> = {};
+    const fillerInstances: Array<{ timestamp: number; word: string; related_segment_id?: string }> = [];
+    for (const s of finalSegs) {
+      for (const f of s.fillers || []) {
+        fillerBreakdown[f] = (fillerBreakdown[f] || 0) + 1;
+        fillerInstances.push({ timestamp: s.speech_start_sec ?? s.timestamp, word: f, related_segment_id: s.segment_id });
+      }
+    }
+    const avgWpm = totalSpeakingSec > 0 ? Math.round((totalWords / (totalSpeakingSec / 60)) * 10) / 10 : null;
+    const totalFillers = fillerInstances.length;
+    const partialSummary: SessionSummary = {
+      session_id: 'partial-local',
+      mode: selectedMode,
+      total_duration_sec: Math.round(totalSpeakingSec * 10) / 10,
+      total_speaking_duration_sec: Math.round(totalSpeakingSec * 10) / 10,
+      total_words_count: totalWords,
+      average_wpm: avgWpm,
+      target_wpm_range: [110, 165],
+      gaze_contact_percentage: null,
+      fillers: {
+        total_count: totalFillers,
+        rate_per_min: totalSpeakingSec > 0 ? Math.round((totalFillers / (totalSpeakingSec / 60)) * 10) / 10 : 0,
+        ratio_pct: totalWords > 0 ? Math.round((totalFillers / totalWords) * 1000) / 10 : null,
+        breakdown: fillerBreakdown,
+        instances: fillerInstances,
+      },
+      transcripts: finalSegs,
+      timeline_events: [],
+      recommendations: [
+        'Báo cáo này được tổng hợp từ phần lời nói đã ghi nhận trước khi kết nối gián đoạn.',
+      ],
+      data_completeness: {
+        has_speech: totalWords > 0,
+        has_vision: false,
+        stt_failed_count: sttErrorCount,
+        stt_failed_segments: [],
+        valid_vision_frames: 0,
+        unmeasurable_vision_frames: 0,
+        is_partial: true,
+      },
+    };
+    setCompletedSummary(partialSummary);
+    setCompletedHasVisionData(false);
+    setCurrentStep('dashboard');
   };
 
   const handleRetryReport = () => {
@@ -367,6 +419,10 @@ export function App() {
                 connectionStatus={connectionStatus}
                 isConnected={isConnected}
                 connectionError={connectionError}
+                reconnectAttempt={reconnectAttempt}
+                sttErrorCount={sttErrorCount}
+                lastSttError={lastSttError}
+                onViewPartial={handleViewPartialReport}
                 onReconnect={reconnect}
               />
             </motion.div>
@@ -374,7 +430,12 @@ export function App() {
 
           {currentStep === 'report-loading' && (
             <motion.div key="report-loading" className="w-full flex-1 flex flex-col" {...routeMotion}>
-              <ReportStatus state="loading" onReturn={handleReturnToSetup} />
+              <ReportStatus
+                state="loading"
+                hasPartialData={transcripts.length > 0}
+                onViewPartial={handleViewPartialReport}
+                onReturn={handleReturnToSetup}
+              />
             </motion.div>
           )}
 
@@ -384,7 +445,9 @@ export function App() {
                 state="error"
                 message={reportMessage}
                 canRetry={isConnected && isInSession}
+                hasPartialData={transcripts.length > 0}
                 onRetry={handleRetryReport}
+                onViewPartial={handleViewPartialReport}
                 onReturn={handleReturnToSetup}
               />
             </motion.div>

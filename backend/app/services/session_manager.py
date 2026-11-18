@@ -38,8 +38,10 @@ class InterviewSession:
         self.last_vision_sample_time: float | None = None
         self.last_vision_deviated: bool = False
 
-        # Timeline events
+        # Timeline events & Data completeness tracking (N16, N17, N18)
         self.timeline_events: list[dict[str, Any]] = []
+        self.stt_failed_segments: list[dict[str, Any]] = []
+        self.system_issues: list[dict[str, Any]] = []
 
         # Alert Controller
         self.alert_engine = AlertEngine(mode=self.mode)
@@ -89,14 +91,26 @@ class InterviewSession:
         analysis: SpeechAnalysisResult,
         speech_spans: list[tuple[float, float]] | None = None,
         timed_segment_id: str | None = None,
+        processed_at_sec: float | None = None,
     ) -> dict[str, Any]:
-        """Record an analyzed speech utterance and return any real-time alert."""
-        t = round(self.elapsed_sec, 2)
-        spans = speech_spans if speech_spans is not None else [(max(0, t - analysis.duration_sec), t)]
+        """Record an analyzed speech utterance with synchronized N16 timestamps and return any real-time alert."""
+        t = round(self.elapsed_sec if processed_at_sec is None else processed_at_sec, 2)
+        spans = speech_spans if speech_spans is not None else [(max(0.0, t - analysis.duration_sec), t)]
         span_duration = sum(end - start for start, end in spans)
         if span_duration > 0 and timed_segment_id is None:
             for start, end in spans:
                 self.recent_speech.append((start, end, analysis.word_count * (end - start) / span_duration))
+
+        # N16: Separate true speech occurrence time from STT processing completion time
+        if spans:
+            speech_start_sec = round(min(s for s, _ in spans), 2)
+            speech_end_sec = round(max(e for _, e in spans), 2)
+        else:
+            speech_end_sec = t
+            speech_start_sec = round(max(0.0, t - analysis.duration_sec), 2)
+
+        segment_id = timed_segment_id or f"seg_{len(self.transcripts) + 1}"
+
         rolling = self.current_wpm()
         rolling_wpm = rolling["wpm"] or 0.0
         window_words = rolling["word_count"]
@@ -104,7 +118,11 @@ class InterviewSession:
         self.total_words_count += analysis.word_count
 
         segment_record = {
-            "timestamp": t,
+            "segment_id": segment_id,
+            "timestamp": speech_start_sec,
+            "speech_start_sec": speech_start_sec,
+            "speech_end_sec": speech_end_sec,
+            "processed_at_sec": t,
             "transcript": analysis.transcript,
             "duration_sec": round(analysis.duration_sec, 2),
             "word_count": analysis.word_count,
@@ -115,15 +133,18 @@ class InterviewSession:
         }
         self.transcripts.append(segment_record)
 
-        # Record fillers
+        # Record fillers anchored to speech_start_sec
         for filler in analysis.fillers_found:
-            filler_item = {"timestamp": t, "word": filler}
+            filler_item = {"timestamp": speech_start_sec, "word": filler, "related_segment_id": segment_id}
             self.detected_fillers.append(filler_item)
             self.timeline_events.append({
-                "time": t,
+                "time": speech_start_sec,
+                "occurred_at_sec": speech_start_sec,
+                "dispatched_at_sec": t,
                 "type": "filler",
                 "label": f'Từ đệm: "{filler}"',
                 "detail": filler,
+                "related_segment_id": segment_id,
             })
 
         # Evaluate real-time speech alerts
@@ -136,10 +157,13 @@ class InterviewSession:
         )
         if analysis.is_too_fast:
             self.timeline_events.append({
-                "time": t,
+                "time": speech_start_sec,
+                "occurred_at_sec": speech_start_sec,
+                "dispatched_at_sec": t,
                 "type": "wpm_fast",
                 "label": f"Nói nhanh ({analysis.wpm} WPM)",
-                "detail": f"{analysis.wpm} WPM",
+                "detail": f"{analysis.wpm} WPM (ngưỡng chuẩn {settings.target_wpm_min:.0f}–{settings.target_wpm_max:.0f})",
+                "related_segment_id": segment_id,
             })
             alert_to_send = self.alert_engine.evaluate_alert(
                 category="speech",
@@ -150,10 +174,13 @@ class InterviewSession:
 
         elif analysis.is_too_slow:
             self.timeline_events.append({
-                "time": t,
+                "time": speech_start_sec,
+                "occurred_at_sec": speech_start_sec,
+                "dispatched_at_sec": t,
                 "type": "wpm_slow",
                 "label": f"Nói chậm ({analysis.wpm} WPM)",
-                "detail": f"{analysis.wpm} WPM",
+                "detail": f"{analysis.wpm} WPM (ngưỡng chuẩn {settings.target_wpm_min:.0f}–{settings.target_wpm_max:.0f})",
+                "related_segment_id": segment_id,
             })
             alert_to_send = self.alert_engine.evaluate_alert(
                 category="speech",
@@ -171,10 +198,65 @@ class InterviewSession:
                 session_elapsed_sec=t,
             )
 
+        if alert_to_send:
+            alert_to_send["related_segment_id"] = segment_id
+            alert_to_send["occurred_at_sec"] = speech_start_sec
+            alert_to_send["dispatched_at_sec"] = t
+
         return {
             "segment": segment_record,
             "alert": alert_to_send,
         }
+
+    def record_stt_failure(
+        self,
+        segment_id: str,
+        speech_start_sec: float,
+        speech_end_sec: float,
+        error_code: str = "STT_FAILED",
+    ) -> dict[str, Any]:
+        """Record an un-transcribed audio segment for N16/N18 data completeness."""
+        t = round(self.elapsed_sec, 2)
+        start_s = round(max(0.0, speech_start_sec), 2)
+        end_s = round(max(start_s, speech_end_sec), 2)
+        entry = {
+            "segment_id": segment_id,
+            "speech_start_sec": start_s,
+            "speech_end_sec": end_s,
+            "failed_at_sec": t,
+            "error_code": error_code,
+        }
+        self.stt_failed_segments.append(entry)
+        self.timeline_events.append({
+            "time": start_s,
+            "occurred_at_sec": start_s,
+            "dispatched_at_sec": t,
+            "type": "stt_failed",
+            "label": "Không nhận dạng được đoạn âm thanh",
+            "detail": f"Khoảng {start_s:.1f}s – {end_s:.1f}s bị gián đoạn khi xử lý giọng nói",
+            "related_segment_id": segment_id,
+        })
+        return entry
+
+    def record_system_issue(self, code: str, message: str, severity: str = "warning") -> dict[str, Any]:
+        """Record a system/device issue on the session timeline (N17)."""
+        t = round(self.elapsed_sec, 2)
+        issue = {
+            "time": t,
+            "code": code,
+            "message": message,
+            "severity": severity,
+        }
+        self.system_issues.append(issue)
+        self.timeline_events.append({
+            "time": t,
+            "occurred_at_sec": t,
+            "dispatched_at_sec": t,
+            "type": "system_issue",
+            "label": f"Sự cố hệ thống ({code})",
+            "detail": message,
+        })
+        return issue
 
     def record_vision_metric(
         self,
@@ -274,16 +356,19 @@ class InterviewSession:
         duration_minutes = self.elapsed_sec / 60.0
         avg_wpm = round(self.total_words_count / duration_minutes, 1) if duration_minutes > 0 else 0.0
 
-        # Calculate Gaze / Facing ratio
-        if self.total_vision_frames > 0:
-            contact_ratio = round((1.0 - (self.deviated_vision_frames / self.total_vision_frames)) * 100, 1)
+        # Calculate Gaze / Facing ratio (None when no measurable frames exist - N18)
+        has_vision = self.total_vision_frames > 0
+        has_speech = self.total_words_count > 0 or len(self.transcripts) > 0
+        if has_vision:
+            contact_ratio: float | None = round((1.0 - (self.deviated_vision_frames / self.total_vision_frames)) * 100, 1)
         else:
-            contact_ratio = 100.0
+            contact_ratio = None
 
         # Filler breakdown
         filler_counts = Counter(f["word"] for f in self.detected_fillers)
         total_fillers = len(self.detected_fillers)
         filler_rate_per_min = round(total_fillers / (total_session_duration / 60.0), 1) if total_session_duration > 0 else 0.0
+        filler_ratio_pct = round((total_fillers / self.total_words_count) * 100, 1) if self.total_words_count > 0 else None
 
         # Actionable recommendations based on metrics
         recommendations = []
@@ -353,24 +438,43 @@ class InterviewSession:
             "suppressed": self.alert_engine.suppressed_alerts,
         }
 
+        # Sort transcripts by true speech occurrence time (N16)
+        sorted_transcripts = sorted(
+            self.transcripts,
+            key=lambda x: x.get("speech_start_sec", x["timestamp"]),
+        )
+
+        # Data completeness metadata (N18: distinguish true 0 from unmeasured)
+        data_completeness = {
+            "has_speech": has_speech,
+            "has_vision": has_vision,
+            "stt_failed_count": len(self.stt_failed_segments),
+            "stt_failed_segments": self.stt_failed_segments,
+            "valid_vision_frames": self.total_vision_frames,
+            "unmeasurable_vision_frames": self.unmeasurable_vision_frames,
+            "is_partial": (len(self.stt_failed_segments) > 0) or (not has_vision) or (not has_speech),
+        }
+
         return {
             "session_id": self.session_id,
             "mode": self.mode,
             "total_duration_sec": total_session_duration,
             "total_speaking_duration_sec": round(self.total_speaking_duration_sec, 1),
             "total_words_count": self.total_words_count,
-            "average_wpm": avg_wpm,
+            "average_wpm": avg_wpm if has_speech else None,
             "average_wpm_basis": "session_elapsed_including_pauses",
             "target_wpm_range": [settings.target_wpm_min, settings.target_wpm_max],
             "gaze_contact_percentage": contact_ratio,
             "fillers": {
                 "total_count": total_fillers,
                 "rate_per_min": filler_rate_per_min,
+                "ratio_pct": filler_ratio_pct,
                 "breakdown": dict(filler_counts),
                 "instances": self.detected_fillers,
             },
-            "transcripts": self.transcripts,
+            "transcripts": sorted_transcripts,
             "timeline_events": sorted(self.timeline_events, key=lambda x: x["time"]),
             "recommendations": recommendations,
             "alerts_summary": alerts_summary,
+            "data_completeness": data_completeness,
         }

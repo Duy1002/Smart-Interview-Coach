@@ -76,9 +76,10 @@ async def interview_websocket_endpoint(websocket: WebSocket):
             logger.warning("STT failed for segment %s (final=%s): %s", job['id'], job['final'], type(error).__name__)
             if job['final']:
                 session.replace_timed_segment(job['id'], [], [])
-            await send_event("error", {"code": "STT_FAILED", "message": "Speech recognition failed; please retry.", "segment_id": job['id']})
+                session.record_stt_failure(job['id'], job['owned_start'], job['end'], type(error).__name__)
+            await send_event("error", {"code": "STT_FAILED", "message": "Không nhận dạng được đoạn âm thanh vừa rồi; hệ thống vẫn tiếp tục ghi nhận các câu sau.", "segment_id": job['id']})
             if job['final']:
-                await send_event("speech_segment", {"segment_id": job['id'], "revision": job['revision'], "is_final": True, "transcript": "", "timestamp": job['end'], "duration_sec": 0, "word_count": 0, "wpm": 0, "fillers": []})
+                await send_event("speech_segment", {"segment_id": job['id'], "revision": job['revision'], "is_final": True, "transcript": "", "timestamp": job['owned_start'], "speech_start_sec": job['owned_start'], "speech_end_sec": job['end'], "duration_sec": 0, "word_count": 0, "wpm": 0, "fillers": []})
             return
         try:
             timed = [(word, stamp) for word, stamp in timed_words(result, job['offset'])
@@ -96,7 +97,13 @@ async def interview_websocket_endpoint(websocket: WebSocket):
         session.replace_timed_segment(job['id'], timed, job['spans'])
         analysis = metrics_calculator.analyze_segment(text, job['duration'])
         if job['final'] and text:
-            recorded = session.record_speech_segment(analysis, job['spans'], timed_segment_id=job['id'])
+            spans = job['spans'] if job['spans'] else [(job['owned_start'], job['end'])]
+            recorded = session.record_speech_segment(
+                analysis,
+                spans,
+                timed_segment_id=job['id'],
+                processed_at_sec=round(session.elapsed_sec, 2),
+            )
             segment = recorded['segment']
         else:
             recorded = None

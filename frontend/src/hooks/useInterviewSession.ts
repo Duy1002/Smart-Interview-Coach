@@ -14,6 +14,9 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
   const [isInSession, setIsInSession] = useState(false);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('connecting');
   const [connectionError, setConnectionError] = useState<string | null>(null);
+  const [reconnectAttempt, setReconnectAttempt] = useState(0);
+  const [sttErrorCount, setSttErrorCount] = useState(0);
+  const [lastSttError, setLastSttError] = useState<string | null>(null);
   const [activeAlert, setActiveAlert] = useState<RealtimeAlert | null>(null);
   const [alertsEnabled, setAlertsEnabledState] = useState(true);
   const [transcripts, setTranscripts] = useState<SpeechSegment[]>([]);
@@ -71,6 +74,7 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
           if (socketRef.current !== ws) { ws.close(); return; }
           window.clearTimeout(openTimeout);
           reconnectAttemptsRef.current = 0;
+          setReconnectAttempt(0);
           setIsConnected(true);
           setConnectionStatus('connected');
           setConnectionError(null);
@@ -84,6 +88,8 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
             const { type, data } = msg;
             if (type === 'session_started') {
               setLiveWpm(null);
+              setSttErrorCount(0);
+              setLastSttError(null);
               sessionIdRef.current = msg.session_id ?? data?.session_id ?? null;
               inSessionRef.current = true;
               setIsInSession(true);
@@ -110,17 +116,22 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
               shouldReconnectRef.current = false;
               onSummaryReceivedRef.current?.(data as SessionSummary);
             } else if (type === 'error') {
-              setConnectionError(typeof data?.message === 'string' ? data.message : 'WebSocket backend trả về lỗi.');
+              if (data?.code === 'STT_FAILED') {
+                setSttErrorCount((c) => c + 1);
+                setLastSttError(typeof data?.message === 'string' ? data.message : 'Đoạn vừa rồi chưa nhận dạng được.');
+              } else {
+                setConnectionError(typeof data?.message === 'string' ? data.message : 'Máy chủ xử lý vừa phản hồi lỗi.');
+              }
             }
           } catch (error) {
-            console.error('Error parsing WebSocket message:', error);
+            console.error('Error parsing session message:', error);
           }
         };
 
         ws.onerror = () => {
           if (socketRef.current !== ws) return;
           setConnectionStatus('error');
-          setConnectionError('Không kết nối được tới WebSocket backend.');
+          setConnectionError('Không kết nối được tới máy chủ xử lý.');
           finish(false);
         };
 
@@ -132,7 +143,7 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
           if (inSessionRef.current) {
             inSessionRef.current = false;
             setIsInSession(false);
-            setConnectionError('Kết nối bị ngắt. Phiên hiện tại không thể tiếp tục vì backend không hỗ trợ khôi phục phiên.');
+            setConnectionError('Mất kết nối tới máy chủ. Phiên đang ghi dở không thể tiếp tục ghi nhận thêm dữ liệu mới.');
           }
           if (startAckRef.current) {
             startAckRef.current(false);
@@ -140,9 +151,10 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
             if (startAckTimerRef.current) window.clearTimeout(startAckTimerRef.current);
           }
           finish(false);
-          if (mountedRef.current && shouldReconnectRef.current) {
+          if (mountedRef.current && shouldReconnectRef.current && reconnectAttemptsRef.current < 3) {
             reconnectAttemptsRef.current += 1;
-            const delay = Math.min(1000 * 2 ** Math.min(reconnectAttemptsRef.current - 1, 4), 15000);
+            setReconnectAttempt(reconnectAttemptsRef.current);
+            const delay = Math.min(1000 * 2 ** Math.min(reconnectAttemptsRef.current - 1, 4), 10000);
             setConnectionStatus('reconnecting');
             reconnectTimerRef.current = window.setTimeout(() => {
               connect().catch(() => undefined);
@@ -151,7 +163,7 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
         };
       } catch {
         setConnectionStatus('error');
-        setConnectionError('Không thể tạo kết nối WebSocket.');
+        setConnectionError('Không thể khởi tạo kết nối tới máy chủ.');
         finish(false);
       }
     });
@@ -250,6 +262,9 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
     isInSession,
     connectionStatus,
     connectionError,
+    reconnectAttempt,
+    sttErrorCount,
+    lastSttError,
     activeAlert,
     alertsEnabled,
     setAlertsEnabled,
