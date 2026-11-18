@@ -70,7 +70,9 @@ def get_system_config():
         "vietnamese_fillers": settings.vietnamese_fillers,
         "cooldown_seconds": settings.cooldown_seconds,
         "max_alerts_per_period": settings.max_alerts_per_period,
+        "alert_period_seconds": settings.alert_period_seconds,
         "deviation_trigger_sec": settings.deviation_trigger_sec,
+        "alert_sound_enabled": settings.alert_sound_enabled,
     }
 
 
@@ -85,10 +87,10 @@ class FollowupRequest(BaseModel):
 async def generate_followup(payload: FollowupRequest):
     """
     Generate an in-depth follow-up question based on candidate's spoken response
-    using Google Gemini or contextual fallback heuristics.
+    using LLM or contextual fallback heuristics.
     """
     from app.services.llm_coach import llm_coach
-    
+
     result = await llm_coach.generate_followup(
         current_question=payload.current_question,
         candidate_answer=payload.candidate_answer,

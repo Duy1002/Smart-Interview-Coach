@@ -18,7 +18,7 @@ class InterviewSession:
         self.start_time: float = time.time()
         self.end_time: float | None = None
         self.is_active: bool = True
-        
+
         # Audio & Speech tracking
         self.total_speaking_duration_sec: float = 0.0
         self.total_words_count: int = 0
@@ -30,13 +30,17 @@ class InterviewSession:
         # Vision tracking
         self.total_vision_frames: int = 0
         self.deviated_vision_frames: int = 0
+        self.unmeasurable_vision_frames: int = 0
         self.total_deviation_duration_sec: float = 0.0
         self.is_currently_deviated: bool = False
         self.deviation_started_at: float | None = None
-        
+        self.vision_window_history: list[tuple[float, float, bool]] = []
+        self.last_vision_sample_time: float | None = None
+        self.last_vision_deviated: bool = False
+
         # Timeline events
         self.timeline_events: list[dict[str, Any]] = []
-        
+
         # Alert Controller
         self.alert_engine = AlertEngine(mode=self.mode)
 
@@ -69,13 +73,23 @@ class InterviewSession:
                 continue
             words += sum(cutoff < stamp <= now for _, stamp in timed)
             duration += sum(max(0, min(end, now) - max(start, cutoff)) for start, end in spans)
-        return {"wpm": round(words * 60 / window_duration, 1) if window_duration > 0 and words > 0 else None,
-                "word_count": round(words, 3), "speaking_duration_sec": round(duration, 3),
-                "denominator_sec": window_duration, "rate_basis": "elapsed_window_including_pauses",
-                "window_sec": settings.wpm_window_sec, "window_end_sec": round(now, 3),
-                "timing_method": "stt_token_emission_times" if self.timed_segments else "no_current_tokens"}
+        return {
+            "wpm": round(words * 60 / window_duration, 1) if window_duration > 0 and words > 0 else None,
+            "word_count": round(words, 3),
+            "speaking_duration_sec": round(duration, 3),
+            "denominator_sec": window_duration,
+            "rate_basis": "elapsed_window_including_pauses",
+            "window_sec": settings.wpm_window_sec,
+            "window_end_sec": round(now, 3),
+            "timing_method": "stt_token_emission_times" if self.timed_segments else "no_current_tokens",
+        }
 
-    def record_speech_segment(self, analysis: SpeechAnalysisResult, speech_spans: list[tuple[float, float]] | None = None, timed_segment_id: str | None = None) -> dict[str, Any]:
+    def record_speech_segment(
+        self,
+        analysis: SpeechAnalysisResult,
+        speech_spans: list[tuple[float, float]] | None = None,
+        timed_segment_id: str | None = None,
+    ) -> dict[str, Any]:
         """Record an analyzed speech utterance and return any real-time alert."""
         t = round(self.elapsed_sec, 2)
         spans = speech_spans if speech_spans is not None else [(max(0, t - analysis.duration_sec), t)]
@@ -162,11 +176,37 @@ class InterviewSession:
             "alert": alert_to_send,
         }
 
-    def record_vision_metric(self, is_deviated: bool, yaw: float, pitch: float, face_detected: bool) -> dict[str, Any] | None:
-        """Process incoming vision data from client MediaPipe."""
-        t = round(self.elapsed_sec, 2)
+    def record_vision_metric(
+        self,
+        is_deviated: bool,
+        yaw: float,
+        pitch: float,
+        face_detected: bool,
+        landmarks_reliable: bool = True,
+        deviation_seconds: float | None = None,
+        timestamp: float | None = None,
+    ) -> dict[str, Any] | None:
+        """Process incoming vision data from client MediaPipe.
+        GATE: If face is lost or landmarks are unreliable (e.g. poor lighting),
+        do not infer deviation and do not trigger alerts.
+        SLIDING WINDOW: Alert only when accumulated deviation duration >= 5s out of 6s window.
+        A single frame will NOT trigger the alert.
+        """
+        t = round(self.elapsed_sec if timestamp is None else timestamp, 2)
+
+        # Gate check: Drop frame if face is missing or landmarks are not reliable
+        if not face_detected or not landmarks_reliable:
+            self.unmeasurable_vision_frames += 1
+            if self.is_currently_deviated:
+                self.is_currently_deviated = False
+                self.deviation_started_at = None
+            self.vision_window_history.clear()
+            self.last_vision_sample_time = None
+            self.last_vision_deviated = False
+            return None
+
         self.total_vision_frames += 1
-        
+
         if is_deviated:
             self.deviated_vision_frames += 1
             if not self.is_currently_deviated:
@@ -179,17 +219,48 @@ class InterviewSession:
                 self.total_deviation_duration_sec += dev_duration
                 self.deviation_started_at = None
 
-        if is_deviated:
+        # Sliding window calculation (6.0s window, 5.0s trigger)
+        window_duration = settings.deviation_window_sec
+        trigger_duration = settings.deviation_trigger_sec
+
+        if self.last_vision_sample_time is not None:
+            dt = t - self.last_vision_sample_time
+            if 0 < dt <= window_duration:
+                self.vision_window_history.append((self.last_vision_sample_time, t, self.last_vision_deviated))
+            else:
+                self.vision_window_history.clear()
+
+        self.last_vision_sample_time = t
+        self.last_vision_deviated = is_deviated
+
+        # Prune intervals outside [t - window_duration, t]
+        window_start = t - window_duration
+        self.vision_window_history = [
+            (start, end, was_dev) for (start, end, was_dev) in self.vision_window_history if end > window_start
+        ]
+
+        accumulated_deviation_sec = 0.0
+        for start, end, was_dev in self.vision_window_history:
+            if was_dev:
+                overlap_start = max(start, window_start)
+                overlap_end = min(end, t)
+                accumulated_deviation_sec += max(0.0, overlap_end - overlap_start)
+
+        if deviation_seconds is not None:
+            accumulated_deviation_sec = max(accumulated_deviation_sec, float(deviation_seconds))
+
+        # Alert ONLY on sustained deviation (>= 5s in 6s window), never single frame
+        if is_deviated and accumulated_deviation_sec >= trigger_duration:
             self.timeline_events.append({
                 "time": t,
                 "type": "vision_deviation",
-                "label": "Hướng mặt lệch khỏi camera",
-                "detail": f"Yaw: {yaw:+.1f}°, Pitch: {pitch:+.1f}°",
+                "label": "Hướng mặt lệch kéo dài",
+                "detail": f"Yaw: {yaw:+.1f}°, Pitch: {pitch:+.1f}°, Lệch: {accumulated_deviation_sec:.1f}s/{window_duration:.0f}s",
             })
             return self.alert_engine.evaluate_alert(
                 category="vision",
                 code="HEAD_DEVIATED",
-                message="Hãy hướng mắt và mặt về phía camera để duy trì tương tác tốt với người phỏng vấn nhé!",
+                message="Hãy hướng mặt về phía camera để duy trì tương tác tốt với người phỏng vấn nhé!",
                 session_elapsed_sec=t,
             )
         return None
@@ -216,25 +287,71 @@ class InterviewSession:
 
         # Actionable recommendations based on metrics
         recommendations = []
-        if not self.transcripts:
-            recommendations.append("Chưa có dữ liệu lời nói để đánh giá tốc độ.")
-        elif avg_wpm < settings.target_wpm_min:
-            recommendations.append("Tốc độ nói trung bình của bạn hơi chậm. Hãy luyện tập diễn đạt lưu loát và tự tin hơn.")
-        elif avg_wpm > settings.target_wpm_max:
-            recommendations.append("Bạn nói hơi nhanh so với mức chuẩn 120-150 WPM. Hãy ngắt câu hợp lý để nhà tuyển dụng dễ theo dõi ý tưởng.")
-        else:
-            recommendations.append("Tốc độ nói của bạn rất tốt và ổn định, duy trì phong độ này nhé!")
 
-        if total_fillers > 5:
-            most_common = ", ".join(f'"{k}" ({v} lần)' for k, v in filler_counts.most_common(2))
-            recommendations.append(f"Bạn có xu hướng dùng nhiều từ đệm {most_common}. Hãy tập thói quen tạm dừng im lặng (silent pause) thay vì phát ra âm đệm khi cần suy nghĩ.")
-        else:
-            recommendations.append("Số lượng từ đệm được kiểm soát rất tốt, cách diễn đạt mạch lạc.")
+        # Gate 1: Check minimum speech content (avoid false praise for tiny or empty utterances)
+        has_adequate_speech = (self.total_words_count >= 15 and self.total_speaking_duration_sec >= 5.0)
 
-        if contact_ratio < 75.0:
-            recommendations.append(f"Tỉ lệ hướng về camera đạt {contact_ratio}%. Bạn hay quay đầu đi chỗ khác khi suy nghĩ. Hãy cố gắng duy trì ánh mắt hướng về ống kính.")
+        if not has_adequate_speech:
+            if self.total_words_count == 0:
+                recommendations.append("Chưa ghi nhận được âm thanh câu trả lời. Hãy kiểm tra microphone và luyện tập phát biểu rõ ràng hơn.")
+            else:
+                recommendations.append(
+                    f"Chưa ghi nhận đủ nội dung câu trả lời (chỉ ghi nhận {self.total_words_count} từ). "
+                    "Hãy luyện tập phát triển câu trả lời đầy đủ ý và trọn vẹn hơn."
+                )
         else:
-            recommendations.append(f"Khả năng duy trì giao tiếp mắt tuyệt vời ({contact_ratio}%). Tạo cảm giác rất chuyên nghiệp và tập trung.")
+            # WPM pacing evaluation
+            if avg_wpm < settings.target_wpm_min:
+                recommendations.append(f"Tốc độ nói trung bình hơi chậm ({avg_wpm:.0f} WPM so với mức chuẩn {settings.target_wpm_min:.0f}-{settings.target_wpm_max:.0f} WPM). Hãy luyện tập diễn đạt dứt khoát và lưu loát hơn.")
+            elif avg_wpm > settings.target_wpm_max:
+                recommendations.append(f"Tốc độ nói hơi nhanh ({avg_wpm:.0f} WPM so với mức chuẩn {settings.target_wpm_min:.0f}-{settings.target_wpm_max:.0f} WPM). Hãy ngắt nghỉ hợp lý để người nghe dễ theo dõi ý tưởng.")
+            else:
+                recommendations.append(f"Tốc độ nói trung bình ổn định ({avg_wpm:.0f} WPM), duy trì nhịp độ tự tin này nhé.")
+
+            # Filler evaluation based on percentage of total words
+            filler_ratio = round((total_fillers / self.total_words_count) * 100, 1)
+            if total_fillers > 0 and filler_ratio >= 10.0:
+                most_common = ", ".join(f'"{k}" ({v} lần)' for k, v in filler_counts.most_common(2))
+                recommendations.append(
+                    f"Tỉ lệ từ đệm ngập ngừng khá cao ({filler_ratio}% tổng số từ, xuất hiện {total_fillers} lần: {most_common}). "
+                    "Hãy tập thói quen tạm dừng im lặng (silent pause) thay vì phát ra âm đệm khi cần suy nghĩ."
+                )
+            elif total_fillers > 0 and filler_ratio >= 4.0:
+                most_common = ", ".join(f'"{k}" ({v} lần)' for k, v in filler_counts.most_common(2))
+                recommendations.append(
+                    f"Bạn có sử dụng một vài từ đệm ngập ngừng ({total_fillers} lần: {most_common}). "
+                    "Hãy lưu ý tiết chế để lời nói dứt khoát hơn."
+                )
+            else:
+                recommendations.append("Mức độ dùng từ đệm được kiểm soát tốt (ít xuất hiện âm đệm ngập ngừng ừm/à).")
+
+        # Camera facing ratio evaluation
+        if self.total_vision_frames > 0:
+            if contact_ratio < 75.0:
+                recommendations.append(f"Tỉ lệ hướng mặt về camera đạt {contact_ratio}%. Bạn có xu hướng quay đầu đi chỗ khác khi suy nghĩ. Hãy cố gắng hướng mặt về phía ống kính để tạo cảm giác tự tin và kết nối.")
+            else:
+                recommendations.append(f"Khả năng duy trì hướng mặt về camera rất tốt ({contact_ratio}%). Tạo cảm giác chuyên nghiệp và tập trung.")
+        else:
+            recommendations.append("Không ghi nhận dữ liệu camera trong phiên.")
+
+        # Include suppressed alert events in timeline for auditing
+        for supp in self.alert_engine.suppressed_alerts:
+            self.timeline_events.append({
+                "time": supp["timestamp"],
+                "type": "alert_suppressed",
+                "label": f"Cảnh báo bị chặn ({supp['code']})",
+                "detail": f"Lý do: {supp['reason']} - {supp['detail']}",
+            })
+
+        alerts_summary = {
+            "total_dispatched": self.alert_engine.total_alerts_dispatched,
+            "total_suppressed": len(self.alert_engine.suppressed_alerts),
+            "cooldown_seconds": settings.cooldown_seconds,
+            "max_alerts_per_period": settings.max_alerts_per_period,
+            "alert_sound_enabled": settings.alert_sound_enabled,
+            "dispatched": self.alert_engine.dispatched_alerts,
+            "suppressed": self.alert_engine.suppressed_alerts,
+        }
 
         return {
             "session_id": self.session_id,
@@ -255,4 +372,5 @@ class InterviewSession:
             "transcripts": self.transcripts,
             "timeline_events": sorted(self.timeline_events, key=lambda x: x["time"]),
             "recommendations": recommendations,
+            "alerts_summary": alerts_summary,
         }

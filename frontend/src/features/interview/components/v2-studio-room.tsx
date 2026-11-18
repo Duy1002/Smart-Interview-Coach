@@ -44,6 +44,9 @@ interface V2StudioRoomProps {
   liveWpm?: import('../../../types').LiveWpm | null;
   currentPose: { yaw: number; pitch: number; roll: number };
   faceDetected: boolean;
+  landmarksReliable?: boolean;
+  trackingStatus?: string;
+  trackingStatusMessage?: string | null;
   visionReady: boolean;
   visionError: string | null;
   deviationSeconds: number;
@@ -58,6 +61,12 @@ interface V2StudioRoomProps {
   isConnected: boolean;
   connectionError: string | null;
   onReconnect: () => Promise<boolean>;
+  activeSittingPosition?: 'center' | 'angled' | 'low_camera' | 'custom';
+  applySittingPosition?: (pos: 'center' | 'angled' | 'low_camera') => void;
+  activePreset?: 'standard' | 'strict' | 'relaxed' | 'custom';
+  setThresholdPreset?: (preset: 'standard' | 'strict' | 'relaxed') => void;
+  thresholds?: { yawThreshold: number; pitchThreshold: number; windowSeconds: number; deviationTriggerSeconds: number };
+  isWindowDeviated?: boolean;
 }
 
 export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
@@ -68,15 +77,26 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
     activeAlert,
     alertsEnabled,
     onAlertsEnabledChange,
-    transcripts, liveWpm,
+    transcripts,
+    liveWpm,
     faceDetected,
+    landmarksReliable = faceDetected,
+    trackingStatus,
+    trackingStatusMessage,
     deviationSeconds,
     neutralCalibrated,
     calibrateNeutral,
+    resetNeutral,
     startVideoTracking,
     stopVideoTracking,
     onFinish,
     isConnected,
+    activeSittingPosition = 'center',
+    applySittingPosition,
+    activePreset = 'standard',
+    setThresholdPreset,
+    thresholds,
+    isWindowDeviated,
   } = props;
 
   const { theme, setTheme } = useStudioTheme();
@@ -87,6 +107,7 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
   const [followupSource, setFollowupSource] = useState<string | null>(null);
   const [isLoadingFollowup, setIsLoadingFollowup] = useState(false);
   const [cameraError, setCameraError] = useState(false);
+  const [showCalibrationPanel, setShowCalibrationPanel] = useState(false);
 
   // Timer
   useEffect(() => {
@@ -125,7 +146,7 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
         if (videoRef.current) {
           videoRef.current.srcObject = s;
           videoRef.current.onloadedmetadata = () => {
-            videoRef.current?.play().catch(() => {});
+            videoRef.current?.play().catch(() => { });
             if (videoRef.current) startVideoTracking(videoRef.current);
           };
         }
@@ -149,7 +170,8 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
   };
 
   const { wpm: latestWpm, windowSec: wpmWindowSec, emptyLabel: wpmEmptyLabel } = useRecentWpm(transcripts, liveWpm);
-  const isEyeDeviated = deviationSeconds > 2.0;
+  const triggerSec = thresholds?.deviationTriggerSeconds || 5.0;
+  const isEyeDeviated = isWindowDeviated || deviationSeconds >= triggerSec;
 
   // Followup LLM with GPT-OSS-20B (ckey.vn failover)
   const handleFollowup = async () => {
@@ -336,29 +358,29 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
           <div className="absolute bottom-4 left-4 right-4 flex items-center justify-between pointer-events-none">
             <div className="flex items-center gap-2 pointer-events-auto">
               <span
-                className={`text-xs px-3.5 py-1.5 rounded-xl backdrop-blur-md font-['JetBrains_Mono',monospace] border transition-all ${
-                  !faceDetected
-                    ? 'bg-rose-950/80 text-rose-300 border-rose-800'
-                    : isEyeDeviated
-                    ? 'bg-amber-950/80 text-amber-300 border-amber-800'
-                    : 'bg-black/60 text-white border-white/10'
-                }`}
-              >
-                {!faceDetected
-                  ? '⚠ Không phát hiện khuôn mặt'
+                className={`text-xs px-3.5 py-1.5 rounded-xl backdrop-blur-md font-['JetBrains_Mono',monospace] border transition-all ${!landmarksReliable
+                  ? 'bg-amber-950/80 text-amber-300 border-amber-800'
                   : isEyeDeviated
-                  ? '👁 Hướng mắt về Camera'
-                  : '✓ Giao tiếp ánh mắt tốt'}
+                    ? 'bg-rose-950/80 text-rose-300 border-rose-800'
+                    : 'bg-black/60 text-white border-white/10'
+                  }`}
+              >
+                {!landmarksReliable
+                  ? `⚠ Tạm thời không đo được${trackingStatusMessage ? `: ${trackingStatusMessage.replace(/^Tạm thời không đo được:?\s*/i, '')}` : ''}`
+                  : isEyeDeviated
+                    ? `⚠ Lệch hướng đầu (${deviationSeconds.toFixed(1)}s/${triggerSec.toFixed(0)}s)`
+                    : '✓ Hướng mặt chính diện'}
               </span>
 
               <button
                 type="button"
-                onClick={calibrateNeutral}
-                className="text-xs px-3 py-1.5 rounded-xl backdrop-blur-md bg-black/60 text-slate-300 border border-white/10 hover:text-white hover:bg-black/80 transition-colors flex items-center gap-1.5"
-                title="Lấy góc nhìn thẳng hiện tại làm chuẩn"
+                onClick={() => setShowCalibrationPanel((prev) => !prev)}
+                disabled={!landmarksReliable}
+                className="text-xs px-3 py-1.5 rounded-xl backdrop-blur-md bg-black/60 text-slate-300 border border-white/10 hover:text-white hover:bg-black/80 transition-colors flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                title={landmarksReliable ? 'Mở cài đặt hiệu chuẩn & ngưỡng tham khảo' : 'Tạm thời không thể hiệu chuẩn khi mất dấu mặt'}
               >
                 <Compass size={13} />
-                <span>{neutralCalibrated ? 'Đã hiệu chuẩn' : 'Hiệu chuẩn thế ngồi'}</span>
+                <span>{neutralCalibrated ? 'Tư thế đã ghim' : 'Hiệu chuẩn thế ngồi'}</span>
               </button>
             </div>
 
@@ -370,6 +392,157 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
             </div>
           </div>
         </div>
+
+        {/* THANH ĐIỀU KHIỂN NHANH VỊ TRÍ & NGƯỠNG TRONG PHÒNG THỰC HÀNH V2 */}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs px-2 py-1">
+          <div className="flex items-center gap-1.5 text-slate-400">
+            <span className="font-medium text-slate-300">Vị trí:</span>
+            <span className="px-2 py-0.5 rounded bg-black/40 border border-white/10 text-emerald-400 font-['JetBrains_Mono',monospace]">
+              {activeSittingPosition === 'center' ? '1. Chính diện' : activeSittingPosition === 'angled' ? '2. Lệch góc' : activeSittingPosition === 'low_camera' ? '3. Cam thấp' : 'Tùy chỉnh'}
+            </span>
+            <span className="text-slate-500">·</span>
+            <span className="font-medium text-slate-300">Ngưỡng:</span>
+            <span className="px-2 py-0.5 rounded bg-black/40 border border-white/10 text-blue-400 font-['JetBrains_Mono',monospace]">
+              {activePreset === 'strict' ? 'Khắt khe (18°)' : activePreset === 'relaxed' ? 'Linh hoạt (30°)' : 'Tiêu chuẩn (25°)'}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowCalibrationPanel((prev) => !prev)}
+            className="text-[11px] text-blue-400 hover:text-blue-300 flex items-center gap-1"
+          >
+            <Compass size={12} />
+            <span>{showCalibrationPanel ? 'Ẩn cài đặt mốc' : 'Đổi vị trí / ngưỡng ⚙'}</span>
+          </button>
+        </div>
+
+        {/* PANEL KIỂM TRA MỐC TƯ THẾ (3 VỊ TRÍ) & NGƯỠNG THAM KHẢO */}
+        {showCalibrationPanel && (
+          <div
+            style={{
+              backgroundColor: 'var(--studio-surface)',
+              borderColor: 'var(--studio-border)',
+            }}
+            className="w-full rounded-2xl border p-4 space-y-3 transition-all"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold font-['JetBrains_Mono',monospace] uppercase text-slate-300">
+                Thử nghiệm mốc tư thế (3 vị trí ngồi) & Ngưỡng tham khảo
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowCalibrationPanel(false)}
+                className="text-xs text-slate-400 hover:text-white"
+              >
+                Đóng ✕
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="space-y-1.5">
+                <span className="text-[11px] text-slate-400">Chọn vị trí ngồi thử nghiệm:</span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => applySittingPosition?.('center')}
+                    className={`py-1 px-2 rounded-lg border text-center transition-all ${activeSittingPosition === 'center'
+                      ? 'bg-emerald-950/80 text-emerald-300 border-emerald-600'
+                      : 'bg-black/40 text-slate-300 border-white/10 hover:bg-black/60'
+                      }`}
+                    title="Ngồi thẳng trực diện webcam (0°, 0°)"
+                  >
+                    1. Chính diện
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applySittingPosition?.('angled')}
+                    className={`py-1 px-2 rounded-lg border text-center transition-all ${activeSittingPosition === 'angled'
+                      ? 'bg-emerald-950/80 text-emerald-300 border-emerald-600'
+                      : 'bg-black/40 text-slate-300 border-white/10 hover:bg-black/60'
+                      }`}
+                    title="Camera/laptop lệch góc bên bàn (~18°)"
+                  >
+                    2. Lệch góc
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applySittingPosition?.('low_camera')}
+                    className={`py-1 px-2 rounded-lg border text-center transition-all ${activeSittingPosition === 'low_camera'
+                      ? 'bg-emerald-950/80 text-emerald-300 border-emerald-600'
+                      : 'bg-black/40 text-slate-300 border-white/10 hover:bg-black/60'
+                      }`}
+                    title="Laptop để thấp nhìn hất lên hoặc tựa lưng ngửa nhẹ (~-12°)"
+                  >
+                    3. Cam thấp
+                  </button>
+                </div>
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={calibrateNeutral}
+                    disabled={!landmarksReliable}
+                    className="text-[11px] py-1 px-2.5 rounded-lg bg-indigo-950/80 text-indigo-200 border border-indigo-700 hover:bg-indigo-900 transition-all disabled:opacity-50"
+                  >
+                    Đo góc ngồi hiện tại
+                  </button>
+                  {neutralCalibrated && (
+                    <button
+                      type="button"
+                      onClick={resetNeutral}
+                      className="text-[11px] py-1 px-2 rounded-lg bg-black/40 text-slate-400 border border-white/10 hover:text-white"
+                    >
+                      Đặt lại tâm
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="text-[11px] text-slate-400">
+                  Ngưỡng tham khảo (Yaw {thresholds?.yawThreshold || 25}° / Pitch {thresholds?.pitchThreshold || 20}°):
+                </span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setThresholdPreset?.('standard')}
+                    className={`py-1 px-2 rounded-lg border text-center transition-all ${activePreset === 'standard'
+                      ? 'bg-blue-950/80 text-blue-300 border-blue-600'
+                      : 'bg-black/40 text-slate-300 border-white/10 hover:bg-black/60'
+                      }`}
+                    title="Tiêu chuẩn: Yaw 25°, Pitch 20°, Window 6s/5s"
+                  >
+                    Chuẩn (25°)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setThresholdPreset?.('strict')}
+                    className={`py-1 px-2 rounded-lg border text-center transition-all ${activePreset === 'strict'
+                      ? 'bg-blue-950/80 text-blue-300 border-blue-600'
+                      : 'bg-black/40 text-slate-300 border-white/10 hover:bg-black/60'
+                      }`}
+                    title="Khắt khe: Yaw 18°, Pitch 15°, Window 6s, Kích hoạt ≥5s"
+                  >
+                    Khắt khe (18°)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setThresholdPreset?.('relaxed')}
+                    className={`py-1 px-2 rounded-lg border text-center transition-all ${activePreset === 'relaxed'
+                      ? 'bg-blue-950/80 text-blue-300 border-blue-600'
+                      : 'bg-black/40 text-slate-300 border-white/10 hover:bg-black/60'
+                      }`}
+                    title="Linh hoạt: Yaw 30°, Pitch 25°, Window 6s, Kích hoạt ≥5s"
+                  >
+                    Linh hoạt (30°)
+                  </button>
+                </div>
+                <p className="text-[10px] text-slate-400 pt-1 leading-relaxed">
+                  💡 Hệ thống ước lượng hướng đầu (Head Pose) tham khảo, không coi là eye gaze tracking chính xác.
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* 3. DYNAMIC SUBTITLE STREAM (Không lồng thẻ - Stream chữ hiển thị dưới dạng phụ đề điện ảnh) */}
         <div

@@ -198,7 +198,16 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
     }
   }, []);
 
-  const sendVisionMetric = useCallback((metric: { is_deviated: boolean; yaw: number; pitch: number; face_detected: boolean }) => {
+  const sendVisionMetric = useCallback((metric: {
+    is_deviated: boolean;
+    is_window_deviated?: boolean;
+    yaw: number;
+    pitch: number;
+    face_detected: boolean;
+    landmarks_reliable?: boolean;
+    tracking_status?: string;
+    deviation_seconds?: number;
+  }) => {
     const now = performance.now();
     const stateChanged = lastDeviationRef.current !== metric.is_deviated;
     if (now - lastVisionSendTimeRef.current >= 300 || stateChanged) {
@@ -253,8 +262,3 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
     reconnect,
   };
 }
-
-
-
-
-

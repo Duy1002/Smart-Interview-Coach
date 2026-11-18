@@ -212,9 +212,9 @@ async def interview_websocket_endpoint(websocket: WebSocket):
                     session = InterviewSession(session_id=session_id, mode=mode)
                     ticker = asyncio.create_task(tick_wpm())
                     await send_event("session_started", {
-                            "session_id": session.session_id,
-                            "mode": session.mode,
-                            "message": f"Session started in Mode {session.mode}",
+                        "session_id": session.session_id,
+                        "mode": session.mode,
+                        "message": f"Session started in Mode {session.mode}",
                     })
                     logger.info("Interview session started: %s (Mode: %s)", session_id, session.mode)
 
@@ -224,12 +224,17 @@ async def interview_websocket_endpoint(websocket: WebSocket):
                         yaw = float(data.get("yaw", payload.get("yaw", 0.0)))
                         pitch = float(data.get("pitch", payload.get("pitch", 0.0)))
                         face_detected = bool(data.get("face_detected", payload.get("face_detected", True)))
+                        landmarks_reliable = bool(data.get("landmarks_reliable", payload.get("landmarks_reliable", face_detected)))
+                        raw_dev_sec = data.get("deviation_seconds", payload.get("deviation_seconds"))
+                        deviation_seconds = float(raw_dev_sec) if raw_dev_sec is not None else None
 
                         alert = session.record_vision_metric(
                             is_deviated=is_deviated,
                             yaw=yaw,
                             pitch=pitch,
                             face_detected=face_detected,
+                            landmarks_reliable=landmarks_reliable,
+                            deviation_seconds=deviation_seconds,
                         )
                         if alert:
                             await send_event("realtime_alert", alert)

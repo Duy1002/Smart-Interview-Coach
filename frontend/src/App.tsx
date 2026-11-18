@@ -175,15 +175,30 @@ export function App() {
     if (currentStep === 'session') sendAudioChunk(pcm);
   }, [currentStep, sendAudioChunk]);
   const { audioLevel, startRecording, stopRecording } = useAudioRecorder(handlePcmChunk);
-  const handleVisionMetric = useCallback((metric: { yaw: number; pitch: number; is_deviated: boolean; face_detected: boolean }) => {
+  const handleVisionMetric = useCallback((metric: {
+    yaw: number;
+    pitch: number;
+    is_deviated: boolean;
+    is_window_deviated?: boolean;
+    face_detected: boolean;
+    landmarks_reliable: boolean;
+    tracking_status: string;
+    status_message?: string | null;
+    deviation_seconds?: number;
+  }) => {
     if (currentStep === 'session' && isConnected && isInSession) {
-      visionMetricCountRef.current += 1;
+      if (metric.landmarks_reliable) {
+        visionMetricCountRef.current += 1;
+      }
       sendVisionMetric(metric);
     }
   }, [currentStep, isConnected, isInSession, sendVisionMetric]);
   const {
-    isReady: isMediaPipeReady, loadError: visionError, faceDetected, currentPose, neutralPose, deviationSeconds,
-    calibrateNeutral, resetNeutral, startTracking, stopTracking,
+    isReady: isMediaPipeReady, loadError: visionError, faceDetected, landmarksReliable,
+    trackingStatus, trackingStatusMessage, currentPose, neutralPose, deviationSeconds,
+    isWindowDeviated, thresholds, activePreset, activeSittingPosition,
+    calibrateNeutral, resetNeutral, applySittingPosition, setThresholds, setThresholdPreset,
+    startTracking, stopTracking,
   } = useMediaPipePose(handleVisionMetric);
 
   useEffect(() => {
@@ -306,6 +321,12 @@ export function App() {
                 }
                 connectionStatus={connectionStatus}
                 onReconnect={reconnect}
+                activeSittingPosition={activeSittingPosition}
+                applySittingPosition={applySittingPosition}
+                activePreset={activePreset}
+                setThresholdPreset={setThresholdPreset}
+                thresholds={thresholds}
+                resetNeutral={resetNeutral}
               />
             </motion.div>
           )}
@@ -320,12 +341,22 @@ export function App() {
                 activeAlert={activeAlert}
                 alertsEnabled={alertsEnabled}
                 onAlertsEnabledChange={setAlertsEnabled}
-                transcripts={transcripts} liveWpm={isConnected && isInSession ? liveWpm : null}
+                transcripts={transcripts}
+                liveWpm={isConnected && isInSession ? liveWpm : null}
                 currentPose={currentPose}
                 faceDetected={faceDetected}
+                landmarksReliable={landmarksReliable}
+                trackingStatus={trackingStatus}
+                trackingStatusMessage={trackingStatusMessage}
                 visionReady={isMediaPipeReady}
                 visionError={visionError}
                 deviationSeconds={deviationSeconds}
+                isWindowDeviated={isWindowDeviated}
+                thresholds={thresholds}
+                activePreset={activePreset}
+                activeSittingPosition={activeSittingPosition}
+                setThresholdPreset={setThresholdPreset}
+                applySittingPosition={applySittingPosition}
                 neutralCalibrated={neutralPose !== null}
                 calibrateNeutral={calibrateNeutral}
                 resetNeutral={resetNeutral}
@@ -420,14 +451,22 @@ export function App() {
               onRetryQuestions={() => setQuestionRetry((value) => value + 1)} startError={startError}
               canStart={scenarioState === 'ready' && questionState === 'ready' && scenarios.length > 0 && questions.length > 0 && connectionStatus === 'connected'}
               connectionStatus={connectionStatus} onReconnect={reconnect}
+              activeSittingPosition={activeSittingPosition} applySittingPosition={applySittingPosition}
+              activePreset={activePreset} setThresholdPreset={setThresholdPreset}
+              thresholds={thresholds} resetNeutral={resetNeutral}
             />
           </motion.div>}
           {currentStep === 'session' && <motion.div key="session" className="route-screen" {...routeMotion}>
             <LiveSession
               questions={questions} mode={selectedMode} scenario={selectedScenario} audioLevel={audioLevel}
               activeAlert={activeAlert} alertsEnabled={alertsEnabled} onAlertsEnabledChange={setAlertsEnabled}
-              transcripts={transcripts} liveWpm={isConnected && isInSession ? liveWpm : null} currentPose={currentPose} faceDetected={faceDetected} visionReady={isMediaPipeReady} visionError={visionError}
-              deviationSeconds={deviationSeconds} neutralCalibrated={neutralPose !== null} calibrateNeutral={calibrateNeutral}
+              transcripts={transcripts} liveWpm={isConnected && isInSession ? liveWpm : null} currentPose={currentPose} faceDetected={faceDetected}
+              landmarksReliable={landmarksReliable} trackingStatus={trackingStatus} trackingStatusMessage={trackingStatusMessage}
+              visionReady={isMediaPipeReady} visionError={visionError}
+              deviationSeconds={deviationSeconds} isWindowDeviated={isWindowDeviated} thresholds={thresholds}
+              activePreset={activePreset} activeSittingPosition={activeSittingPosition}
+              setThresholdPreset={setThresholdPreset} applySittingPosition={applySittingPosition}
+              neutralCalibrated={neutralPose !== null} calibrateNeutral={calibrateNeutral}
               resetNeutral={resetNeutral} startVideoTracking={startTracking} stopVideoTracking={stopTracking}
               onFinish={handleFinishInterview} onReturnToSetup={handleReturnToSetup}
               connectionStatus={connectionStatus} isConnected={isConnected} connectionError={connectionError} onReconnect={reconnect}

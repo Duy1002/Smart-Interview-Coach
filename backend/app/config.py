@@ -13,7 +13,7 @@ class Settings(BaseModel):
     # Service URLs
     stt_base_url: str = os.getenv("STT_BASE_URL", "http://model-service:8091")
     stt_model: str = os.getenv("STT_MODEL", "gipformer-1.5")
-    
+
     # Audio streaming parameters
     silero_threshold: float = Field(default=float(os.getenv("SILERO_THRESHOLD", "0.5")), gt=0, lt=1)
     silero_min_speech_sec: float = Field(default=float(os.getenv("SILERO_MIN_SPEECH_SEC", "0.12")), gt=0)
@@ -22,32 +22,33 @@ class Settings(BaseModel):
     vad_speech_start_chunks: int = int(os.getenv("VAD_START_CHUNKS", "2"))
     vad_silence_duration_sec: float = float(os.getenv("VAD_SILENCE_SEC", "0.65"))
     min_speech_duration_sec: float = float(os.getenv("MIN_SPEECH_DURATION_SEC", "0.8"))
-    
+
     # Speech Metrics Thresholds
     wpm_window_sec: float = Field(default=float(os.getenv("WPM_WINDOW_SEC", "7")), ge=5, le=20)
     target_wpm_min: float = float(os.getenv("TARGET_WPM_MIN", "110.0"))
     target_wpm_max: float = float(os.getenv("TARGET_WPM_MAX", "165.0"))
     wpm_slow_alert_threshold: float = float(os.getenv("WPM_SLOW_THRESHOLD", "90.0"))
     wpm_fast_alert_threshold: float = float(os.getenv("WPM_FAST_THRESHOLD", "180.0"))
-    
+
     # Filler Words
     vietnamese_fillers: list[str] = [
         "ừm", "ừ", "à", "ờ", "ờm", "hừm", "hm", "hmm", "ồ", "á", "thì là"
     ]
     filler_alert_window_sec: float = 15.0
     filler_alert_threshold_count: int = 3
-    
+
     # Vision & Head Pose Rules (Sync with Duy's configuration)
     yaw_threshold_deg: float = 25.0
     pitch_threshold_deg: float = 20.0
     deviation_window_sec: float = 6.0
     deviation_trigger_sec: float = 5.0
-    
-    # Alert & Cooldown Control
-    cooldown_seconds: float = 15.0
-    max_alerts_per_period: int = 3
-    alert_period_seconds: float = 300.0  # 5 minutes
-    alert_display_seconds: float = 3.0
+
+    # Alert & Cooldown Control (HCI Week 6 Unified Rules)
+    cooldown_seconds: float = float(os.getenv("COOLDOWN_SECONDS", "15.0"))
+    max_alerts_per_period: int = int(os.getenv("MAX_ALERTS_PER_PERIOD", "3"))
+    alert_period_seconds: float = float(os.getenv("ALERT_PERIOD_SECONDS", "300.0"))  # 5 minutes
+    alert_display_seconds: float = float(os.getenv("ALERT_DISPLAY_SECONDS", "3.0"))
+    alert_sound_enabled: bool = os.getenv("ALERT_SOUND_ENABLED", "false").lower() in ("1", "true", "yes")
 
     # LLM Settings
     llm_api_base_url: str = os.getenv("LLM_API_BASE_URL", "https://api.xah.io/v1")

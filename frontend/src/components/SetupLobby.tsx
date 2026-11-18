@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle, ArrowRight, Bot, Camera, Check, LoaderCircle, Mic, RefreshCw, ShieldCheck, Sparkles, UserCheck, Video, Wifi } from 'lucide-react';
 import { Question, ScenarioSummary, SessionMode } from '../types';
 import type { ConnectionStatus } from '../hooks/useInterviewSession';
@@ -31,6 +31,12 @@ interface SetupLobbyProps {
   canStart: boolean;
   connectionStatus: ConnectionStatus;
   onReconnect: () => Promise<boolean>;
+  activeSittingPosition?: 'center' | 'angled' | 'low_camera' | 'custom';
+  applySittingPosition?: (pos: 'center' | 'angled' | 'low_camera') => void;
+  activePreset?: 'standard' | 'strict' | 'relaxed' | 'custom';
+  setThresholdPreset?: (preset: 'standard' | 'strict' | 'relaxed') => void;
+  thresholds?: { yawThreshold: number; pitchThreshold: number; windowSeconds: number; deviationTriggerSeconds: number };
+  resetNeutral?: () => void;
 }
 
 export const SetupLobby: React.FC<SetupLobbyProps> = (props) => {
@@ -40,6 +46,8 @@ export const SetupLobby: React.FC<SetupLobbyProps> = (props) => {
     scenarioState, questionState, scenarioError, questionError, onRetryScenarios,
     onRetryQuestions, startError, canStart, faceDetected, startVideoTracking, stopVideoTracking,
     connectionStatus, onReconnect,
+    activeSittingPosition = 'center', applySittingPosition, activePreset = 'standard',
+    setThresholdPreset, thresholds, resetNeutral,
   } = props;
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [streamReady, setStreamReady] = useState(false);
@@ -193,7 +201,99 @@ export const SetupLobby: React.FC<SetupLobbyProps> = (props) => {
             <div className="lobby-video"><video ref={videoRef} muted playsInline aria-label="Xem trước webcam" />{!streamReady && <div className="video-placeholder"><Camera size={24} /><span>{cameraError || 'Đang mở webcam…'}</span></div>}</div>
             {cameraError && <button className="text-action" onClick={() => setCameraRetry((value) => value + 1)}><RefreshCw size={14} /> Thử lại webcam</button>}
             <p className="camera-guidance">Đặt khuôn mặt ở giữa khung hình và đảm bảo đủ ánh sáng.</p>
-            <div className="calibration-row"><span>{neutralCalibrated ? 'Mốc tư thế đã hiệu chuẩn' : 'Chưa hiệu chuẩn mốc tư thế'}</span><button className="quiet-button" type="button" onClick={calibrateNeutral} disabled={!streamReady || !isMediaPipeReady || !faceDetected}><UserCheck size={14} /> Hiệu chuẩn</button></div>
+            {/* Hiệu chuẩn tư thế (3 vị trí ngồi) */}
+            <div style={{ marginTop: '8px', padding: '8px', background: 'var(--surface-muted, rgba(255,255,255,0.03))', borderRadius: '8px', border: '1px solid var(--border)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                <span style={{ fontSize: '11px', fontWeight: 600 }}>Vị trí ngồi của bạn:</span>
+                <span style={{ fontSize: '10px', color: 'var(--muted)' }}>
+                  {activeSittingPosition === 'center' ? 'Chính diện' : activeSittingPosition === 'angled' ? 'Lệch góc' : activeSittingPosition === 'low_camera' ? 'Camera thấp' : 'Tùy chỉnh'}
+                </span>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '4px', marginBottom: '6px' }}>
+                <button
+                  type="button"
+                  className={`text-action ${activeSittingPosition === 'center' ? 'active' : ''}`}
+                  style={{ fontSize: '11px', padding: '4px', textAlign: 'center', borderRadius: '4px', border: '1px solid var(--border)' }}
+                  onClick={() => applySittingPosition?.('center')}
+                  title="Ngồi thẳng trực diện webcam (0°, 0°)"
+                >
+                  1. Chính diện
+                </button>
+                <button
+                  type="button"
+                  className={`text-action ${activeSittingPosition === 'angled' ? 'active' : ''}`}
+                  style={{ fontSize: '11px', padding: '4px', textAlign: 'center', borderRadius: '4px', border: '1px solid var(--border)' }}
+                  onClick={() => applySittingPosition?.('angled')}
+                  title="Camera/laptop lệch góc bên bàn (~18°)"
+                >
+                  2. Lệch góc
+                </button>
+                <button
+                  type="button"
+                  className={`text-action ${activeSittingPosition === 'low_camera' ? 'active' : ''}`}
+                  style={{ fontSize: '11px', padding: '4px', textAlign: 'center', borderRadius: '4px', border: '1px solid var(--border)' }}
+                  onClick={() => applySittingPosition?.('low_camera')}
+                  title="Laptop để thấp hoặc tựa lưng ngửa nhẹ (~-12°)"
+                >
+                  3. Cam thấp
+                </button>
+              </div>
+              <div className="calibration-row" style={{ marginTop: '4px', paddingTop: '4px', borderTop: '1px dashed var(--border)' }}>
+                <span>{neutralCalibrated ? 'Đã ghim mốc tư thế' : 'Tư thế mặc định'}</span>
+                <div>
+                  <button className="quiet-button" type="button" onClick={calibrateNeutral} disabled={!streamReady || !isMediaPipeReady || !faceDetected}>
+                    <UserCheck size={14} /> Đo góc hiện tại
+                  </button>
+                  {neutralCalibrated && (
+                    <button className="text-action" type="button" onClick={resetNeutral} style={{ marginLeft: '4px' }}>
+                      Đặt lại
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Ngưỡng tham khảo có thể chỉnh */}
+            <div style={{ marginTop: '8px', padding: '8px', background: 'var(--surface-muted, rgba(255,255,255,0.03))', borderRadius: '8px', border: '1px solid var(--border)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                <span style={{ fontSize: '11px', fontWeight: 600 }}>Ngưỡng tham khảo:</span>
+                <span style={{ fontSize: '10px', color: 'var(--muted)' }}>
+                  Yaw {thresholds?.yawThreshold || 25}° / Pitch {thresholds?.pitchThreshold || 20}°
+                </span>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '4px' }}>
+                <button
+                  type="button"
+                  className={`text-action ${activePreset === 'standard' ? 'active' : ''}`}
+                  style={{ fontSize: '11px', padding: '4px', textAlign: 'center', borderRadius: '4px', border: '1px solid var(--border)' }}
+                  onClick={() => setThresholdPreset?.('standard')}
+                  title="Chuẩn: Yaw 25°, Pitch 20°, Window 6s, Kích hoạt ≥5s"
+                >
+                  Chuẩn (25°)
+                </button>
+                <button
+                  type="button"
+                  className={`text-action ${activePreset === 'strict' ? 'active' : ''}`}
+                  style={{ fontSize: '11px', padding: '4px', textAlign: 'center', borderRadius: '4px', border: '1px solid var(--border)' }}
+                  onClick={() => setThresholdPreset?.('strict')}
+                  title="Khắt khe: Yaw 18°, Pitch 15°, Window 6s, Kích hoạt ≥5s"
+                >
+                  Khắt khe (18°)
+                </button>
+                <button
+                  type="button"
+                  className={`text-action ${activePreset === 'relaxed' ? 'active' : ''}`}
+                  style={{ fontSize: '11px', padding: '4px', textAlign: 'center', borderRadius: '4px', border: '1px solid var(--border)' }}
+                  onClick={() => setThresholdPreset?.('relaxed')}
+                  title="Linh hoạt: Yaw 30°, Pitch 25°, Window 6s, Kích hoạt ≥5s"
+                >
+                  Linh hoạt (30°)
+                </button>
+              </div>
+              <p className="muted-note" style={{ fontSize: '10px', marginTop: '4px', marginBottom: 0 }}>
+                💡 Ước lượng hướng đầu (Head Pose) làm ngưỡng tham khảo, không coi là gaze tracking chính xác.
+              </p>
+            </div>
             {visionError ? <p className="muted-note">{visionError}</p> : !isMediaPipeReady && <p className="muted-note">Phân tích hướng mặt sẽ khả dụng khi mô hình tải xong.</p>}
           </div>
 

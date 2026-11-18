@@ -10,6 +10,8 @@ interface VideoArenaProps {
   audioLevel: number;
   isConnected: boolean;
   faceDetected: boolean;
+  landmarksReliable?: boolean;
+  trackingStatusMessage?: string | null;
   isEyeDeviated: boolean;
   deviationSeconds: number;
   visionReady: boolean;
@@ -24,6 +26,8 @@ export const VideoArena: React.FC<VideoArenaProps> = ({
   audioLevel,
   isConnected,
   faceDetected,
+  landmarksReliable = faceDetected,
+  trackingStatusMessage,
   isEyeDeviated,
   deviationSeconds,
   visionReady,
@@ -58,21 +62,20 @@ export const VideoArena: React.FC<VideoArenaProps> = ({
       <div className="absolute bottom-4 left-4 right-4 flex items-center justify-between pointer-events-none">
         <div className="flex items-center gap-2 pointer-events-auto">
           <div
-            className={`flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-md backdrop-blur-md font-['JetBrains_Mono',monospace] transition-all ${
-              !faceDetected
+            className={`flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-md backdrop-blur-md font-['JetBrains_Mono',monospace] transition-all ${!landmarksReliable
+              ? 'bg-amber-950/80 text-amber-300 border border-amber-800/60'
+              : isEyeDeviated
                 ? 'bg-rose-950/80 text-rose-300 border border-rose-800/60'
-                : isEyeDeviated
-                ? 'bg-amber-950/80 text-amber-300 border border-amber-800/60'
                 : 'bg-slate-950/70 text-slate-300 border border-slate-800/60'
-            }`}
+              }`}
           >
             <Compass size={13} />
             <span>
-              {!faceDetected
-                ? 'Chưa thấy mặt'
+              {!landmarksReliable
+                ? (trackingStatusMessage || 'Tạm thời không đo được')
                 : isEyeDeviated
-                ? `Lệch mắt (${deviationSeconds.toFixed(1)}s)`
-                : 'Ánh mắt tốt'}
+                  ? `Lệch hướng đầu (${deviationSeconds.toFixed(1)}s/5.0s)`
+                  : 'Hướng mặt chính diện'}
             </span>
           </div>
 
