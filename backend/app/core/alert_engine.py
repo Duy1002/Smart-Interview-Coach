@@ -28,19 +28,32 @@ class AlertItem:
         message: str,
         timestamp: float,
         sound: bool = False,
+        start_time: float | None = None,
+        end_time: float | None = None,
+        duration: float | None = None,
     ):
         self.category = category  # "vision" or "speech"
         self.code = code
         self.message = message
         self.timestamp = timestamp
         self.sound = sound
+        self.start_time = timestamp if start_time is None else start_time
+        self.end_time = timestamp if end_time is None else end_time
+        self.duration = round(self.end_time - self.start_time, 2) if duration is None else duration
 
     def to_dict(self) -> dict:
         return {
             "category": self.category,
             "code": self.code,
+            "type": self.code,  # Unified type alias
             "message": self.message,
             "timestamp": round(self.timestamp, 2),
+            "start_time": round(self.start_time, 2),
+            "end_time": round(self.end_time, 2),
+            "duration": round(self.duration, 2),
+            "visible": True,
+            "status": "visible",
+            "reason": "dispatched",
             "sound": self.sound,
         }
 
@@ -54,6 +67,7 @@ class AlertEngine:
         self.total_alerts_dispatched = 0
         self.dispatched_alerts: list[dict] = []
         self.suppressed_alerts: list[dict] = []
+        self.all_alert_events: list[dict] = []
 
     def _record_suppression(
         self,
@@ -63,25 +77,43 @@ class AlertEngine:
         session_elapsed_sec: float,
         reason: str,
         detail: str,
-    ) -> None:
+        start_time: float | None = None,
+        end_time: float | None = None,
+        duration: float | None = None,
+    ) -> dict:
+        actual_end = round(session_elapsed_sec if end_time is None else end_time, 2)
+        actual_start = round(actual_end - (duration or 0.0) if start_time is None else start_time, 2)
+        actual_duration = round(actual_end - actual_start if duration is None else duration, 2)
+
         suppressed_event = {
+            "id": f"alert_evt_{len(self.all_alert_events) + 1}",
+            "type": code,
             "category": category,
             "code": code,
             "message": message,
             "timestamp": round(session_elapsed_sec, 2),
+            "start_time": actual_start,
+            "end_time": actual_end,
+            "duration": actual_duration,
+            "visible": False,
+            "status": "suppressed",
             "reason": reason,
             "detail": detail,
         }
         self.suppressed_alerts.append(suppressed_event)
+        self.all_alert_events.append(suppressed_event)
         logger.info(
-            "Alert SUPPRESSED [%s:%s] at elapsed=%.2fs | Reason: %s (%s) | Message: '%s'",
+            "Alert SUPPRESSED [%s:%s] at elapsed=%.2fs (window: %.2f-%.2fs) | Reason: %s (%s) | Message: '%s'",
             category,
             code,
             session_elapsed_sec,
+            actual_start,
+            actual_end,
             reason,
             detail,
             message,
         )
+        return suppressed_event
 
     def evaluate_alert(
         self,
@@ -89,14 +121,20 @@ class AlertEngine:
         code: str,
         message: str,
         session_elapsed_sec: float,
+        start_time: float | None = None,
+        end_time: float | None = None,
+        duration: float | None = None,
     ) -> Optional[dict]:
         """
         Evaluate if an alert can be dispatched to the user interface.
         In Mode A, suppresses real-time alerts and logs the event.
         In Mode B, enforces quota (<=3 / 5m) and cooldown (>=15s per type/category).
-        All suppressed events are logged and recorded.
+        All events (dispatched or suppressed) are recorded with type, start/end, visible status, and reason.
         """
         now = time.time()
+        actual_end = round(session_elapsed_sec if end_time is None else end_time, 2)
+        actual_start = round(actual_end - (duration or 0.0) if start_time is None else start_time, 2)
+        actual_duration = round(actual_end - actual_start if duration is None else duration, 2)
 
         # Check 1: In Mode A, real-time alert is suppressed from UI display
         if self.mode == "A":
@@ -107,6 +145,9 @@ class AlertEngine:
                 session_elapsed_sec=session_elapsed_sec,
                 reason="mode_a",
                 detail="Chế độ A: Không hiển thị cảnh báo thời gian thực",
+                start_time=actual_start,
+                end_time=actual_end,
+                duration=actual_duration,
             )
             return None
 
@@ -124,6 +165,9 @@ class AlertEngine:
                 session_elapsed_sec=session_elapsed_sec,
                 reason="quota_exceeded",
                 detail=f"Đạt hạn mức tối đa {settings.max_alerts_per_period} cảnh báo trong {int(settings.alert_period_seconds / 60)} phút ({len(self.alert_history)}/{settings.max_alerts_per_period})",
+                start_time=actual_start,
+                end_time=actual_end,
+                duration=actual_duration,
             )
             return None
 
@@ -139,6 +183,9 @@ class AlertEngine:
                 session_elapsed_sec=session_elapsed_sec,
                 reason="cooldown_active",
                 detail=f"Thời gian hồi loại '{category}' chưa đủ ({cat_elapsed:.1f}s < {settings.cooldown_seconds}s, còn {remaining:.1f}s)",
+                start_time=actual_start,
+                end_time=actual_end,
+                duration=actual_duration,
             )
             return None
 
@@ -154,6 +201,9 @@ class AlertEngine:
                 session_elapsed_sec=session_elapsed_sec,
                 reason="cooldown_active",
                 detail=f"Thời gian hồi mã '{code}' chưa đủ ({code_elapsed:.1f}s < {settings.cooldown_seconds}s, còn {remaining:.1f}s)",
+                start_time=actual_start,
+                end_time=actual_end,
+                duration=actual_duration,
             )
             return None
 
@@ -169,9 +219,28 @@ class AlertEngine:
             message=message,
             timestamp=session_elapsed_sec,
             sound=settings.alert_sound_enabled,
+            start_time=actual_start,
+            end_time=actual_end,
+            duration=actual_duration,
         )
         alert_dict = alert.to_dict()
+        alert_dict["id"] = f"alert_evt_{len(self.all_alert_events) + 1}"
         self.dispatched_alerts.append(alert_dict)
+        self.all_alert_events.append(alert_dict)
+
+        logger.info(
+            "Alert DISPATCHED [%s:%s] at elapsed=%.2fs (window: %.2f-%.2fs) | Active count in 5m: %d/%d | Sound: %s | Message: '%s'",
+            category,
+            code,
+            session_elapsed_sec,
+            actual_start,
+            actual_end,
+            len(self.alert_history),
+            settings.max_alerts_per_period,
+            alert.sound,
+            message,
+        )
+        return alert_dict
 
         logger.info(
             "Alert DISPATCHED [%s:%s] at elapsed=%.2fs | Active count in 5m: %d/%d | Sound: %s | Message: '%s'",
