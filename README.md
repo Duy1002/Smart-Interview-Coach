@@ -36,30 +36,30 @@ Hệ thống được thiết kế theo mô hình **Microservices / Model Servic
 ```
 ┌───────────────────────────────────────────────────────────────────────┐
 │               FRONTEND SERVICE (React + Vite + Tailwind)              │
-│                           [Cổng Port 3000]                            │
+│                [Docker Host Port 3000 / Vite Dev 5173]                │
 │                                                                       │
 │  - Client-side MediaPipe: Ước lượng Yaw, Pitch, Roll (từ code Duy)    │
 │  - Web Audio API: Thu âm PCM16 16kHz mono stream qua WebSocket       │
 │  - 3 Màn hình: Setup Lobby ➔ Live Interview ➔ Post-Session Dashboard  │
 └───────────────────────┬─────────────────────────────────────▲─────────┘
-         Audio PCM16    │ JSON Vision                         │ Realtime Alerts,
-         Binary Stream  │ Metrics                             │ Transcripts &
+         audio_chunk    │ JSON Vision                         │ Realtime Alerts,
+         + PCM16 Binary │ Metrics                             │ WPM, Transcripts &
                         │                                     │ Session Summary
                         ▼                                     │
 ┌─────────────────────────────────────────────────────────────┴─────────┐
 │               BACKEND ORCHESTRATOR HUB (FastAPI)                      │
-│                           [Cổng Port 8000]                            │
+│             [Docker Host Port 8008 → Container Port 8000]             │
 │                                                                       │
 │  - WebSocket Gateway `/ws/session`: Quản lý phiên & đồng bộ thời gian  │
-│  - Audio VAD: Gom các đoạn phát ngôn (utterances)                     │
-│  - Speech Metrics: Đếm từ đệm tiếng Việt ("ừm", "à"), tính WPM        │
+│  - Silero VAD (ONNX): Phát hiện tiếng nói & gom phát ngôn (utterances)│
+│  - Speech Metrics: Đếm từ đệm tiếng Việt ("ừm", "à"), rolling WPM     │
 │  - Alert Engine: Cooldown 15s, Max 3 alerts/5m, Ghi log Timeline      │
 └───────────────────────┬───────────────────────────────────────────────┘
                         │ Gọi HTTP POST /v1/audio/transcriptions
                         ▼
 ┌───────────────────────────────────────────────────────────────────────┐
 │            MODEL SERVICE: GIPFORMER STT (sherpa-onnx)                 │
-│                           [Cổng Port 8091]                            │
+│          [Nội bộ Docker Port 8091 / Local Host Port 8091]             │
 │                                                                       │
 │  - OpenAI-compatible STT endpoint (kế thừa từ dự án VoiceAgent)       │
 │  - Mô hình Gipformer 1.5 RNN-T tối ưu tiếng Việt chạy CPU cực nhẹ    │
@@ -96,8 +96,11 @@ Smart-Interview-Coach/
 │       │   ├── questions.py    # Ngân hàng 5 câu hỏi phỏng vấn mẫu
 │       │   └── alert_engine.py # Bộ lọc Cooldown 15s & hạn mức 3 alert/5 phút
 │       └── services/
-│           ├── audio_vad.py    # Energy VAD gom audio chunk thành utterance
+│           ├── audio_vad.py    # Gom utterance & chuyển đổi WAV/PCM16
+│           ├── silero.py       # Silero VAD (ONNX) phát hiện tiếng nói
+│           ├── incremental_stt.py # Giải mã tăng dần & ghép mốc thời gian từ
 │           ├── stt_client.py   # Client kết nối sang model-service STT
+│           ├── llm_coach.py    # Sinh câu hỏi follow-up (OpenAI-compatible / fallback)
 │           ├── speech_metrics.py # Thuật toán đếm từ đệm & tính WPM
 │           └── session_manager.py# Quản lý phiên, đồng bộ timeline, xuất báo cáo
 │
@@ -130,14 +133,19 @@ Smart-Interview-Coach/
 Chỉ cần cài đặt [Docker Desktop](https://www.docker.com/) và mở Terminal tại thư mục `Smart-Interview-Coach`:
 
 ```powershell
+# (Tùy chọn) Sao chép file cấu hình môi trường nếu muốn bật LLM follow-up
+Copy-Item .env.example .env
+
 # Build và khởi chạy cả 3 service
 docker compose up --build
 ```
 
+> **Ghi chú biến môi trường:** Tính năng gợi ý câu hỏi nối tiếp sử dụng `LLM_API_KEYS` (cùng `LLM_API_BASE_URL`, `LLM_MODEL`) trong file `.env` ở thư mục gốc. Nếu để trống `LLM_API_KEYS`, hệ thống tự động dùng fallback theo luật offline.
+
 Sau khi các container khởi động thành công:
 * **Giao diện người dùng (Frontend):** Truy cập `http://localhost:3000`
-* **Backend API & Swagger Docs:** Truy cập `http://localhost:8000/docs`
-* **STT Model Service Health:** Truy cập `http://localhost:8091/health`
+* **Backend API & Swagger Docs:** Truy cập `http://localhost:8008/docs` (Docker ánh xạ cổng `8008:8000`)
+* **Backend & STT Readiness Check:** Truy cập `http://localhost:8008/health` (Model Service chạy nội bộ tại `model-service:8091` trong mạng Docker)
 
 ---
 
@@ -147,8 +155,8 @@ Sau khi các container khởi động thành công:
 ```powershell
 cd model-service
 python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt (hoặc pip install -e .)
+.\.venv\Scripts\Activate.ps1
+pip install -e .
 uvicorn gipformer_stt.main:app --host 0.0.0.0 --port 8091
 ```
 
@@ -156,42 +164,72 @@ uvicorn gipformer_stt.main:app --host 0.0.0.0 --port 8091
 ```powershell
 cd backend
 python -m venv .venv
-.venv\Scripts\activate
+.\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+$env:STT_BASE_URL = "http://localhost:8091"
+# Chạy ở cổng 8008 để khớp mặc định của Frontend, hoặc dùng --port 8000 kèm biến VITE_* ở Bước 3
+python -m uvicorn app.main:app --host 0.0.0.0 --port 8008 --reload
 ```
 
 #### Bước 3: Khởi chạy Frontend
 ```powershell
 cd frontend
-npm install
+npm ci
+# Nếu Backend chạy ở cổng 8000 thay vì 8008, thiết lập trước khi chạy dev/build:
+# $env:VITE_API_BASE_URL = "http://localhost:8000"
+# $env:VITE_WS_URL = "ws://localhost:8000/ws/session"
 npm run dev
 ```
 Truy cập `http://localhost:5173` trên trình duyệt.
 
 ---
 
-## 6. Quy cách Gói tin WebSocket (`ws://localhost:8000/ws/session`)
+## 6. Quy cách Gói tin WebSocket (`ws://localhost:8008/ws/session`)
+
+Mọi thông điệp JSON qua `/ws/session` đều dùng envelope thống nhất (`type`, `session_id`, `timestamp_ms`, `data`). Xem đặc tả đầy đủ tại [docs/api-contract.md](docs/api-contract.md).
 
 ### 1. Bắt đầu phiên (Client ➔ Server)
 ```json
 {
   "type": "start_session",
-  "mode": "B" // "A": Không cảnh báo, "B": Bật cảnh báo thời gian thực
+  "session_id": "550e8400-e29b-41d4-a716-446655440000",
+  "timestamp_ms": 1700000000000,
+  "data": {
+    "mode": "B" // "A": Không cảnh báo realtime, "B": Bật cảnh báo realtime
+  }
 }
 ```
+Server phản hồi `session_started` trước khi client bắt đầu stream dữ liệu phiên.
 
 ### 2. Dữ liệu âm thanh (Client ➔ Server)
-* Stream nhị phân liên tục dạng **Binary Frame (Raw PCM16 16kHz mono)** từ micro.
+Mỗi **Binary Frame (Raw PCM16 16kHz mono)** phải đi ngay sau 1 gói metadata JSON `audio_chunk`:
+```json
+{
+  "type": "audio_chunk",
+  "session_id": "550e8400-e29b-41d4-a716-446655440000",
+  "timestamp_ms": 1700000000100,
+  "data": {
+    "encoding": "pcm_s16le",
+    "sample_rate_hz": 16000,
+    "channels": 1,
+    "byte_length": 4096
+  }
+}
+```
 
 ### 3. Dữ liệu thị giác (Client ➔ Server)
 ```json
 {
   "type": "vision_metric",
-  "yaw": 28.4,
-  "pitch": 4.1,
-  "is_deviated": true,
-  "face_detected": true
+  "session_id": "550e8400-e29b-41d4-a716-446655440000",
+  "timestamp_ms": 1700000000500,
+  "data": {
+    "yaw": 28.4,
+    "pitch": 4.1,
+    "is_deviated": true,
+    "face_detected": true,
+    "landmarks_reliable": true
+  }
 }
 ```
 
@@ -199,36 +237,54 @@ Truy cập `http://localhost:5173` trên trình duyệt.
 ```json
 {
   "type": "speech_segment",
+  "session_id": "550e8400-e29b-41d4-a716-446655440000",
+  "timestamp_ms": 1700000012500,
   "data": {
+    "segment_id": "seg-01",
+    "revision": 2,
+    "is_final": true,
     "timestamp": 12.5,
+    "speech_start_sec": 8.7,
+    "speech_end_sec": 12.5,
+    "processed_at_sec": 13.1,
     "transcript": "tôi tên là dũng à ừm sinh viên năm cuối",
     "duration_sec": 3.8,
     "word_count": 10,
     "wpm": 157.9,
-    "fillers": ["à", "ừm"]
+    "segment_wpm": 157.9,
+    "wpm_window_sec": 7.0,
+    "fillers": ["à", "ừm"],
+    "word_timestamps": []
   }
 }
 ```
+Ngoài ra, server gửi định kỳ `wpm_update` (tốc độ nói theo cửa sổ trượt) và thông báo `error` nếu có lỗi STT/VAD/giao thức.
 
 ### 5. Cảnh báo thời gian thực (Server ➔ Client - Chỉ ở Chế độ B)
 ```json
 {
   "type": "realtime_alert",
+  "session_id": "550e8400-e29b-41d4-a716-446655440000",
+  "timestamp_ms": 1700000015200,
   "data": {
     "category": "speech",
     "code": "WPM_TOO_FAST",
     "message": "Bạn đang nói hơi nhanh (182 WPM). Hãy hít thở sâu và điều chỉnh lại nhịp nói nhé!",
-    "timestamp": 15.2
+    "timestamp": 15.2,
+    "sound": false
   }
 }
 ```
 
-### 6. Báo cáo tổng kết phiên (Server ➔ Client khi kết thúc)
+### 6. Kết thúc phiên & Báo cáo tổng kết (Client ➔ Server ➔ Client)
+Client gửi `stop_session` (dùng cùng envelope với `"data": {}`), server xử lý phần âm thanh còn lại và trả về `session_summary`:
 ```json
 {
   "type": "session_summary",
+  "session_id": "550e8400-e29b-41d4-a716-446655440000",
+  "timestamp_ms": 1700000180000,
   "data": {
-    "session_id": "a1b2c3d4",
+    "session_id": "550e8400-e29b-41d4-a716-446655440000",
     "mode": "B",
     "total_duration_sec": 180.0,
     "average_wpm": 142.5,
@@ -238,9 +294,16 @@ Truy cập `http://localhost:5173` trên trình duyệt.
       "rate_per_min": 1.67,
       "breakdown": { "ừm": 3, "à": 2 }
     },
-    "transcripts": [...],
-    "timeline_events": [...],
-    "recommendations": [...]
+    "transcripts": [],
+    "timeline_events": [],
+    "recommendations": [],
+    "alerts_summary": {},
+    "data_completeness": {
+      "has_speech": true,
+      "has_vision": true,
+      "stt_failed_count": 0,
+      "is_partial": false
+    }
   }
 }
 ```

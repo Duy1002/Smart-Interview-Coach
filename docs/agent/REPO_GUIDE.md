@@ -52,11 +52,10 @@ user study to four team members. No enforced CODEOWNERS policy was found.
 - Backend/model CORS is permissive; inspected routes lack authentication. LLM
   code logs/returns masked key fragments and may log provider responses. Record
   concerns without copying secrets or changing security policy under a docs task.
-- `README.md` and `README-RUN-FRONTEND.md` document older ports (`8000`/`8091`),
-  `GEMINI_API_KEY` (unused by `llm_coach.py`), and minimal WebSocket examples
-  that diverge from current source and [API contract](../api-contract.md).
-  Reconcile transport consumers/producers before contract work; see
-  [open decisions](../assumptions.md).
+- `README.md` and `README-RUN-FRONTEND.md` now align with Compose port `8008`,
+  `LLM_API_KEYS`, and the WebSocket envelope in [API contract](../api-contract.md);
+  `backend/app/config.py` still retains an unused `GEMINI_API_KEY` field and UI V1
+  `Dashboard.tsx` retains an older gaze caveat. See [open decisions](../assumptions.md).
 
 ## Commands and durable context
 
