@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -11,6 +11,7 @@ import {
   MessageSquare,
   ShieldAlert,
   Sparkles,
+  Trash2,
   Zap,
 } from 'lucide-react';
 import {
@@ -33,6 +34,7 @@ interface V2ExecutiveReportProps {
   hasVisionData: boolean;
   onPracticeAgain: () => void;
   onHome: () => void;
+  onClearData?: () => void;
 }
 
 type ReportTab = 'overview' | 'timeline' | 'transcript';
@@ -71,13 +73,26 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
   hasVisionData,
   onPracticeAgain,
   onHome,
+  onClearData,
 }) => {
   const { theme } = useStudioTheme();
   const [activeTab, setActiveTab] = useState<ReportTab>('overview');
   const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>('all');
   const [transcriptFilter, setTranscriptFilter] = useState<TranscriptFilter>('all');
   const [selectedEventIdx, setSelectedEventIdx] = useState<number | null>(null);
+  const [selectedSegmentIdx, setSelectedSegmentIdx] = useState<number | null>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const transcriptItemRefs = useRef<{ [key: number]: HTMLDivElement | null }>({});
+
+  // Auto-scroll to selected segment when chosen from chart or timeline
+  useEffect(() => {
+    if (selectedSegmentIdx !== null) {
+      const el = transcriptItemRefs.current[selectedSegmentIdx];
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
+  }, [selectedSegmentIdx]);
 
   // N18: Distinguish true 0 from unmeasured data
   const completeness = summary.data_completeness;
@@ -296,6 +311,23 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
           >
             Trang chủ
           </Button>
+          {onClearData && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={onClearData}
+              icon={<Trash2 size={14} />}
+              style={{
+                borderColor: 'rgba(239, 68, 68, 0.4)',
+                color: '#EF4444',
+                backgroundColor: 'rgba(239, 68, 68, 0.08)',
+              }}
+              className="hover:bg-red-500/20"
+              title="Xóa dữ liệu phiên hiện tại và quay về màn hình chính"
+            >
+              Xóa dữ liệu phiên
+            </Button>
+          )}
         </div>
       </div>
 
@@ -546,171 +578,261 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
           role="tabpanel"
           id="report-panel-timeline"
           aria-labelledby="report-tab-timeline"
-          className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start animate-fade-in"
+          className="space-y-6 animate-fade-in"
         >
-          {/* Biểu đồ WPM (7 Cols) */}
-          <div
-            style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
-            className="lg:col-span-7 p-6 rounded-3xl border space-y-4"
-          >
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 style={{ color: 'var(--studio-text)' }} className="text-sm font-bold">
-                  Biểu đồ nhịp độ phát biểu theo thời gian thực
-                </h3>
-                <p style={{ color: 'var(--studio-text-secondary)' }} className="text-xs">
-                  Gắn theo thời điểm thực sự bắt đầu nói (không lệch khi nhận dạng trễ)
-                </p>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Biểu đồ WPM (7 Cols) */}
+            <div
+              style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
+              className="lg:col-span-7 p-6 rounded-3xl border space-y-4"
+            >
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 style={{ color: 'var(--studio-text)' }} className="text-sm font-bold">
+                    Biểu đồ nhịp độ phát biểu theo thời gian thực
+                  </h3>
+                  <p style={{ color: 'var(--studio-text-secondary)' }} className="text-xs">
+                    Nhấp vào một điểm trên đường biểu đồ để cuộn tới và xem lời nói tương ứng
+                  </p>
+                </div>
+                <span style={{ color: 'var(--studio-accent)' }} className="text-[11px] font-['JetBrains_Mono',monospace] font-bold">
+                  WPM TRACKER
+                </span>
               </div>
-              <span style={{ color: 'var(--studio-accent)' }} className="text-[11px] font-['JetBrains_Mono',monospace] font-bold">
-                WPM TRACKER
-              </span>
+
+              {chartData.length ? (
+                <div className="h-64 w-full pt-3">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart
+                      data={chartData}
+                      margin={{ top: 10, right: 16, left: -16, bottom: 0 }}
+                      onClick={(e) => {
+                        if (e && e.activeTooltipIndex !== undefined && e.activeTooltipIndex !== null) {
+                          setSelectedSegmentIdx(e.activeTooltipIndex);
+                        }
+                      }}
+                      className="cursor-pointer"
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke={chartTheme.grid} />
+                      <XAxis dataKey="time" stroke={chartTheme.text} fontSize={11} />
+                      <YAxis stroke={chartTheme.text} fontSize={11} domain={[60, 240]} />
+                      <Tooltip
+                        contentStyle={{
+                          background: chartTheme.tooltipBg,
+                          border: `1px solid ${chartTheme.tooltipBorder}`,
+                          borderRadius: 12,
+                          color: chartTheme.tooltipText,
+                          fontSize: 12,
+                        }}
+                      />
+                      <ReferenceArea
+                        y1={summary.target_wpm_range[0]}
+                        y2={summary.target_wpm_range[1]}
+                        fill={chartTheme.area}
+                        fillOpacity={0.08}
+                      />
+                      <Line
+                        type="monotone"
+                        dataKey="wpm"
+                        name="WPM"
+                        stroke={chartTheme.line}
+                        strokeWidth={2.5}
+                        dot={{ r: 4, fill: chartTheme.line }}
+                        activeDot={{ r: 7, fill: 'var(--studio-accent)' }}
+                      />
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+              ) : (
+                <div style={{ color: 'var(--studio-text-muted)' }} className="h-48 flex items-center justify-center text-xs">
+                  Chưa có dữ liệu lời nói để vẽ biểu đồ.
+                </div>
+              )}
             </div>
 
-            {chartData.length ? (
-              <div className="h-64 w-full pt-3">
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={chartData} margin={{ top: 10, right: 16, left: -16, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke={chartTheme.grid} />
-                    <XAxis dataKey="time" stroke={chartTheme.text} fontSize={11} />
-                    <YAxis stroke={chartTheme.text} fontSize={11} domain={[60, 240]} />
-                    <Tooltip
-                      contentStyle={{
-                        background: chartTheme.tooltipBg,
-                        border: `1px solid ${chartTheme.tooltipBorder}`,
-                        borderRadius: 12,
-                        color: chartTheme.tooltipText,
-                        fontSize: 12,
+            {/* Synchronized Timeline (5 Cols) */}
+            <div
+              style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
+              className="lg:col-span-5 p-6 rounded-3xl border space-y-4"
+            >
+              <div className="space-y-2">
+                <h3 style={{ color: 'var(--studio-text)' }} className="text-sm font-bold">
+                  Dòng thời gian sự kiện (Click để xem ngữ cảnh)
+                </h3>
+                <div className="flex flex-wrap gap-1.5">
+                  {([
+                    { id: 'all', label: 'Tất cả' },
+                    { id: 'alerts', label: 'Cảnh báo' },
+                    { id: 'suppressed', label: 'Đã chặn' },
+                    { id: 'issues', label: 'Sự cố' },
+                  ] as Array<{ id: TimelineFilter; label: string }>).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => {
+                        setTimelineFilter(f.id);
+                        setSelectedEventIdx(null);
                       }}
-                    />
-                    <ReferenceArea
-                      y1={summary.target_wpm_range[0]}
-                      y2={summary.target_wpm_range[1]}
-                      fill={chartTheme.area}
-                      fillOpacity={0.08}
-                    />
-                    <Line
-                      type="monotone"
-                      dataKey="wpm"
-                      name="WPM"
-                      stroke={chartTheme.line}
-                      strokeWidth={2.5}
-                      dot={{ r: 4, fill: chartTheme.line }}
-                    />
-                  </LineChart>
-                </ResponsiveContainer>
+                      style={{
+                        backgroundColor: timelineFilter === f.id ? 'var(--studio-accent)' : 'var(--studio-surface-subtle)',
+                        color: timelineFilter === f.id ? '#FFFFFF' : 'var(--studio-text-secondary)',
+                        borderColor: 'var(--studio-border)',
+                      }}
+                      className="px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-all"
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
               </div>
-            ) : (
-              <div style={{ color: 'var(--studio-text-muted)' }} className="h-48 flex items-center justify-center text-xs">
-                Chưa có dữ liệu lời nói để vẽ biểu đồ.
-              </div>
-            )}
+
+              {filteredTimeline.length ? (
+                <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                  {filteredTimeline.map((ev, idx) => {
+                    const isSelected = selectedEventIdx === idx;
+                    const displayTime = ev.occurred_at_sec ?? ev.time;
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => {
+                          setSelectedEventIdx(isSelected ? null : idx);
+                          if (ev.related_segment_id) {
+                            const segIdx = summary.transcripts.findIndex((s) => s.segment_id === ev.related_segment_id);
+                            if (segIdx !== -1) setSelectedSegmentIdx(segIdx);
+                          }
+                        }}
+                        style={{
+                          backgroundColor: isSelected ? 'var(--studio-surface-hover)' : 'var(--studio-surface-subtle)',
+                          borderColor: isSelected ? 'var(--studio-accent)' : 'var(--studio-border)',
+                        }}
+                        className="w-full text-left p-3 rounded-xl border transition-all space-y-1"
+                      >
+                        <div className="flex items-center justify-between text-[11px] font-['JetBrains_Mono',monospace]">
+                          <span style={{ color: 'var(--studio-accent)' }} className="font-bold">
+                            {formatSec(displayTime)}
+                          </span>
+                          <span style={{ color: 'var(--studio-text-muted)' }}>{ev.type}</span>
+                        </div>
+                        <p style={{ color: 'var(--studio-text)' }} className="text-xs font-semibold">
+                          {ev.label}
+                        </p>
+                        <p style={{ color: 'var(--studio-text-secondary)' }} className="text-[11px] leading-snug">
+                          {ev.detail}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p style={{ color: 'var(--studio-text-muted)' }} className="text-xs py-6 text-center">
+                  Không có sự kiện nào trong bộ lọc này.
+                </p>
+              )}
+
+              {/* Click-to-Inspect Context Box */}
+              {selectedEvent && (
+                <div
+                  style={{
+                    backgroundColor: 'var(--studio-surface-subtle)',
+                    borderColor: 'var(--studio-accent)',
+                  }}
+                  className="p-3.5 rounded-xl border space-y-1.5 text-xs"
+                >
+                  <div className="flex items-center justify-between">
+                    <span style={{ color: 'var(--studio-accent)' }} className="font-bold font-['JetBrains_Mono',monospace] text-[11px]">
+                      NGỮ CẢNH LỜI NÓI LIÊN QUAN
+                    </span>
+                    {selectedEvent.dispatched_at_sec !== undefined && selectedEvent.occurred_at_sec !== undefined && selectedEvent.dispatched_at_sec > selectedEvent.occurred_at_sec && (
+                      <span style={{ color: 'var(--studio-text-muted)' }} className="text-[10px] font-['JetBrains_Mono',monospace]">
+                        Xử lý xong lúc {formatSec(selectedEvent.dispatched_at_sec)}
+                      </span>
+                    )}
+                  </div>
+                  {linkedSegmentForSelectedEvent ? (
+                    <p style={{ color: 'var(--studio-text)' }} className="italic leading-relaxed">
+                      “{linkedSegmentForSelectedEvent.transcript}”
+                    </p>
+                  ) : (
+                    <p style={{ color: 'var(--studio-text-muted)' }}>
+                      Sự kiện này không gắn với đoạn phát biểu cụ thể nào.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
-          {/* Synchronized Timeline (5 Cols) */}
+          {/* Synchronized Full Transcript list under chart & timeline */}
           <div
             style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
-            className="lg:col-span-5 p-6 rounded-3xl border space-y-4"
+            className="p-6 rounded-3xl border space-y-4"
           >
-            <div className="space-y-2">
-              <h3 style={{ color: 'var(--studio-text)' }} className="text-sm font-bold">
-                Dòng thời gian sự kiện (Click để xem ngữ cảnh)
-              </h3>
-              <div className="flex flex-wrap gap-1.5">
-                {([
-                  { id: 'all', label: 'Tất cả' },
-                  { id: 'alerts', label: 'Cảnh báo' },
-                  { id: 'suppressed', label: 'Đã chặn' },
-                  { id: 'issues', label: 'Sự cố' },
-                ] as Array<{ id: TimelineFilter; label: string }>).map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => {
-                      setTimelineFilter(f.id);
-                      setSelectedEventIdx(null);
-                    }}
-                    style={{
-                      backgroundColor: timelineFilter === f.id ? 'var(--studio-accent)' : 'var(--studio-surface-subtle)',
-                      color: timelineFilter === f.id ? '#FFFFFF' : 'var(--studio-text-secondary)',
-                      borderColor: 'var(--studio-border)',
-                    }}
-                    className="px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-all"
-                  >
-                    {f.label}
-                  </button>
-                ))}
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <FileText size={16} style={{ color: 'var(--studio-accent)' }} />
+                <h3 style={{ color: 'var(--studio-text)' }} className="text-sm font-bold">
+                  Chi tiết đoạn phát biểu (Full Transcript)
+                </h3>
               </div>
+              {selectedSegmentIdx !== null ? (
+                <span className="text-xs px-2.5 py-1 rounded-full bg-blue-500/20 text-blue-400 font-['JetBrains_Mono',monospace] font-semibold border border-blue-500/40">
+                  ✓ Đang chọn đoạn #{selectedSegmentIdx + 1}/{summary.transcripts.length}
+                </span>
+              ) : (
+                <span style={{ color: 'var(--studio-text-muted)' }} className="text-xs">
+                  Nhấp vào một điểm trên biểu đồ WPM hoặc một sự kiện để tô sáng đoạn phát biểu
+                </span>
+              )}
             </div>
 
-            {filteredTimeline.length ? (
-              <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-                {filteredTimeline.map((ev, idx) => {
-                  const isSelected = selectedEventIdx === idx;
-                  const displayTime = ev.occurred_at_sec ?? ev.time;
+            <div className="space-y-3">
+              {summary.transcripts.length ? (
+                summary.transcripts.map((segment, idx) => {
+                  const isSelected = selectedSegmentIdx === idx;
                   return (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => setSelectedEventIdx(isSelected ? null : idx)}
+                    <div
+                      key={`${segment.timestamp}-${idx}`}
+                      ref={(el) => {
+                        transcriptItemRefs.current[idx] = el;
+                      }}
                       style={{
                         backgroundColor: isSelected ? 'var(--studio-surface-hover)' : 'var(--studio-surface-subtle)',
                         borderColor: isSelected ? 'var(--studio-accent)' : 'var(--studio-border)',
+                        boxShadow: isSelected ? '0 0 16px var(--studio-accent-glow)' : 'none',
                       }}
-                      className="w-full text-left p-3 rounded-xl border transition-all space-y-1"
+                      className={cn(
+                        "p-4 rounded-2xl border transition-all duration-200",
+                        isSelected && "ring-2 ring-blue-500/50"
+                      )}
                     >
-                      <div className="flex items-center justify-between text-[11px] font-['JetBrains_Mono',monospace]">
-                        <span style={{ color: 'var(--studio-accent)' }} className="font-bold">
-                          {formatSec(displayTime)}
+                      <div className="flex items-center justify-between mb-1.5 text-xs">
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-slate-300 font-['JetBrains_Mono',monospace]">
+                            Đoạn #{idx + 1} · {formatSec(segment.timestamp)} ({segment.duration_sec}s)
+                          </span>
+                          {isSelected && (
+                            <span className="text-[10px] bg-blue-500 text-white font-bold px-1.5 py-0.5 rounded font-['JetBrains_Mono',monospace]">
+                              ĐANG CHỌN TỪ BIỂU ĐỒ
+                            </span>
+                          )}
+                        </div>
+                        <span className="font-['JetBrains_Mono',monospace] text-blue-400 font-bold">
+                          {segment.wpm} WPM
                         </span>
-                        <span style={{ color: 'var(--studio-text-muted)' }}>{ev.type}</span>
                       </div>
-                      <p style={{ color: 'var(--studio-text)' }} className="text-xs font-semibold">
-                        {ev.label}
+                      <p style={{ color: 'var(--studio-text)' }} className="text-sm leading-relaxed">
+                        {renderHighlightedTranscript(segment.transcript, segment.fillers || [])}
                       </p>
-                      <p style={{ color: 'var(--studio-text-secondary)' }} className="text-[11px] leading-snug">
-                        {ev.detail}
-                      </p>
-                    </button>
+                    </div>
                   );
-                })}
-              </div>
-            ) : (
-              <p style={{ color: 'var(--studio-text-muted)' }} className="text-xs py-6 text-center">
-                Không có sự kiện nào trong bộ lọc này.
-              </p>
-            )}
-
-            {/* Click-to-Inspect Context Box */}
-            {selectedEvent && (
-              <div
-                style={{
-                  backgroundColor: 'var(--studio-surface-subtle)',
-                  borderColor: 'var(--studio-accent)',
-                }}
-                className="p-3.5 rounded-xl border space-y-1.5 text-xs"
-              >
-                <div className="flex items-center justify-between">
-                  <span style={{ color: 'var(--studio-accent)' }} className="font-bold font-['JetBrains_Mono',monospace] text-[11px]">
-                    NGỮ CẢNH LỜI NÓI LIÊN QUAN
-                  </span>
-                  {selectedEvent.dispatched_at_sec !== undefined && selectedEvent.occurred_at_sec !== undefined && selectedEvent.dispatched_at_sec > selectedEvent.occurred_at_sec && (
-                    <span style={{ color: 'var(--studio-text-muted)' }} className="text-[10px] font-['JetBrains_Mono',monospace]">
-                      Xử lý xong lúc {formatSec(selectedEvent.dispatched_at_sec)}
-                    </span>
-                  )}
-                </div>
-                {linkedSegmentForSelectedEvent ? (
-                  <p style={{ color: 'var(--studio-text)' }} className="italic leading-relaxed">
-                    “{linkedSegmentForSelectedEvent.transcript}”
-                  </p>
-                ) : (
-                  <p style={{ color: 'var(--studio-text-muted)' }}>
-                    Sự kiện này không gắn với đoạn phát biểu cụ thể nào.
-                  </p>
-                )}
-              </div>
-            )}
+                })
+              ) : (
+                <p style={{ color: 'var(--studio-text-muted)' }} className="text-xs py-4 text-center">
+                  Phiên này chưa có đoạn phát biểu nào được ghi nhận.
+                </p>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -784,21 +906,34 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
                 const endSec = segment.speech_end_sec ?? startSec + segment.duration_sec;
                 const hasWarning = warnings.length > 0;
                 const fillerCount = segment.fillers?.length || 0;
+                const speechIdx = summary.transcripts.findIndex((s) => s === segment || s.segment_id === segment.segment_id);
+                const isSelected = selectedSegmentIdx !== null && speechIdx === selectedSegmentIdx;
 
                 return (
                   <div
                     key={segment.segment_id || idx}
                     style={{
-                      backgroundColor: 'var(--studio-surface-subtle)',
-                      borderColor: hasWarning ? 'rgba(245, 158, 11, 0.55)' : 'var(--studio-border)',
+                      backgroundColor: isSelected ? 'var(--studio-surface-hover)' : 'var(--studio-surface-subtle)',
+                      borderColor: isSelected ? 'var(--studio-accent)' : hasWarning ? 'rgba(245, 158, 11, 0.55)' : 'var(--studio-border)',
+                      boxShadow: isSelected ? '0 0 16px var(--studio-accent-glow)' : 'none',
                     }}
-                    className="p-4 rounded-2xl border space-y-2 transition-colors"
+                    className={cn(
+                      "p-4 rounded-2xl border space-y-2 transition-colors",
+                      isSelected && "ring-2 ring-blue-500/50"
+                    )}
                   >
                     {/* Header: Time range, WPM, Warning & Filler Badges */}
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-['JetBrains_Mono',monospace]">
-                      <span style={{ color: 'var(--studio-text-muted)' }}>
-                        {formatSec(startSec)} → {formatSec(endSec)} ({segment.duration_sec}s)
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span style={{ color: 'var(--studio-text-muted)' }}>
+                          {formatSec(startSec)} → {formatSec(endSec)} ({segment.duration_sec}s)
+                        </span>
+                        {isSelected && (
+                          <span className="text-[10px] bg-blue-500 text-white font-bold px-1.5 py-0.5 rounded font-['JetBrains_Mono',monospace]">
+                            ĐANG CHỌN TỪ BIỂU ĐỒ
+                          </span>
+                        )}
+                      </div>
 
                       <div className="flex flex-wrap items-center gap-2">
                         {warnings.map((w, wIdx) => (

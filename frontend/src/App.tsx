@@ -315,6 +315,13 @@ export function App() {
     setStartError(null);
     setCurrentStep('setup');
   };
+  const handleClearSessionData = () => {
+    if (reportTimerRef.current) window.clearTimeout(reportTimerRef.current);
+    setCompletedSummary(null);
+    setReportMessage(null);
+    setStartError(null);
+    navigateHome();
+  };
 
   const routeMotion = {
     initial: { opacity: reduceMotion ? 1 : 0, x: reduceMotion ? 0 : 18 },
@@ -460,6 +467,7 @@ export function App() {
                 hasVisionData={completedHasVisionData}
                 onPracticeAgain={navigatePracticeAgain}
                 onHome={navigateHome}
+                onClearData={handleClearSessionData}
               />
             </motion.div>
           )}

@@ -30,7 +30,7 @@ import { SystemIssueBanner } from '../../../components/SystemIssueBanner';
 import { AudioVisualizer } from '../../../components/AudioVisualizer';
 import { Button } from '../../../components/ui/button';
 import { Badge } from '../../../components/ui/badge';
-import { useStudioTheme, THEME_OPTIONS, StudioTheme } from '../../../context/ThemeContext';
+import { useStudioTheme } from '../../../context/ThemeContext';
 import { cn } from '../../../utils/cn';
 
 interface V2StudioRoomProps {
@@ -111,10 +111,11 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
     isWindowDeviated,
   } = props;
 
-  const { theme, setTheme } = useStudioTheme();
+  const { theme } = useStudioTheme();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [currentIdx, setCurrentIdx] = useState(0);
   const [elapsed, setElapsed] = useState(0);
+  const [showSubtitle, setShowSubtitle] = useState(false);
   const [followupQuestion, setFollowupQuestion] = useState<string | null>(null);
   const [followupSource, setFollowupSource] = useState<string | null>(null);
   const [isLoadingFollowup, setIsLoadingFollowup] = useState(false);
@@ -203,6 +204,54 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
   const { wpm: latestWpm, windowSec: wpmWindowSec, emptyLabel: wpmEmptyLabel } = useRecentWpm(transcripts, liveWpm);
   const triggerSec = thresholds?.deviationTriggerSeconds || 5.0;
   const isEyeDeviated = isWindowDeviated || deviationSeconds >= triggerSec;
+
+  // Track recent filler words from newest transcript segment
+  const latestSegment = transcripts[transcripts.length - 1];
+  const [recentFillerInfo, setRecentFillerInfo] = useState<{ word: string; count: number } | null>(null);
+
+  useEffect(() => {
+    if (latestSegment?.fillers && latestSegment.fillers.length > 0) {
+      setRecentFillerInfo({
+        word: latestSegment.fillers.join(', '),
+        count: latestSegment.fillers.length,
+      });
+      const timer = setTimeout(() => {
+        setRecentFillerInfo(null);
+      }, 2500);
+      return () => clearTimeout(timer);
+    }
+  }, [latestSegment?.timestamp, latestSegment?.transcript]);
+
+  // Ambient Peripheral Cues (Calm Technology & Peripheral Vision Feedback)
+  const isSpeakingFast = (latestWpm !== null && latestWpm > 175) || activeAlert?.code === 'WPM_TOO_FAST';
+  const isSpeakingSlow = (latestWpm !== null && latestWpm < 90 && audioLevel > 15) || activeAlert?.code === 'WPM_TOO_SLOW';
+  const hasFillerAlert = Boolean(recentFillerInfo || activeAlert?.code === 'FILLER');
+
+  let ambientBorderColor = 'var(--studio-border)';
+  let ambientBoxShadow = '0 20px 50px rgba(0,0,0,0.3)';
+  let ambientInnerGlow = 'none';
+
+  if (isEyeDeviated || activeAlert?.category === 'vision') {
+    // Rose Glow for head deviation / posture
+    ambientBorderColor = '#f43f5e';
+    ambientBoxShadow = '0 0 35px rgba(244, 63, 94, 0.45)';
+    ambientInnerGlow = 'inset 0 0 45px rgba(244, 63, 94, 0.22)';
+  } else if (isSpeakingFast || hasFillerAlert) {
+    // Amber Glow for speaking too fast or filler words
+    ambientBorderColor = '#f59e0b';
+    ambientBoxShadow = '0 0 35px rgba(245, 158, 11, 0.45)';
+    ambientInnerGlow = 'inset 0 0 45px rgba(245, 158, 11, 0.22)';
+  } else if (isSpeakingSlow) {
+    // Sky Glow for speaking too slow
+    ambientBorderColor = '#0ea5e9';
+    ambientBoxShadow = '0 0 30px rgba(14, 165, 233, 0.4)';
+    ambientInnerGlow = 'inset 0 0 35px rgba(14, 165, 233, 0.18)';
+  } else if (audioLevel > 15 && latestWpm !== null && latestWpm >= 105 && latestWpm <= 165) {
+    // Subtle Emerald Glow when candidate is speaking well in optimal zone
+    ambientBorderColor = '#10b981';
+    ambientBoxShadow = '0 0 25px rgba(16, 185, 129, 0.35)';
+    ambientInnerGlow = 'inset 0 0 30px rgba(16, 185, 129, 0.15)';
+  }
 
   // Followup LLM with GPT-OSS-20B (ckey.vn failover)
   const handleFollowup = async () => {
@@ -357,32 +406,6 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
             <Clock size={12} style={{ color: 'var(--studio-accent)' }} />
             <span>{formatTime(elapsed)}</span>
           </span>
-
-          {/* Theme Quick Switcher in Room */}
-          <div
-            style={{
-              backgroundColor: 'var(--studio-surface-subtle)',
-              borderColor: 'var(--studio-border)',
-            }}
-            className="hidden sm:flex items-center gap-1 ml-2 p-1 rounded-full border text-[11px] font-['JetBrains_Mono',monospace]"
-          >
-            {THEME_OPTIONS.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setTheme(opt.id)}
-                style={{
-                  backgroundColor: theme === opt.id ? 'var(--studio-accent)' : 'transparent',
-                  color: theme === opt.id ? '#fff' : 'var(--studio-text-secondary)',
-                }}
-                className="px-2.5 py-0.5 rounded-full transition-all flex items-center gap-1"
-                title={opt.description}
-              >
-                <span>{opt.icon}</span>
-                <span className="hidden md:inline">{opt.name}</span>
-              </button>
-            ))}
-          </div>
         </div>
 
         {/* Global Toolbar Controls */}
@@ -449,14 +472,22 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
           )}
         </div>
 
-        {/* HERO CAMERA 16:9 TRUNG TÂM */}
+        {/* HERO CAMERA 16:9 TRUNG TÂM VỚI AMBIENT BORDER GLOW (CALM TECH) */}
         <div
           style={{
-            borderColor: 'var(--studio-border)',
-            boxShadow: '0 20px 50px rgba(0,0,0,0.3)',
+            borderColor: ambientBorderColor,
+            boxShadow: ambientBoxShadow,
           }}
-          className="relative w-full aspect-video rounded-3xl overflow-hidden bg-black border-2 transition-all duration-300 group"
+          className="relative w-full aspect-video rounded-3xl overflow-hidden bg-black border-[3px] transition-all duration-500 group"
         >
+          {/* Lớp phủ ánh sáng viền nội vi (Inner Peripheral Vignette) */}
+          <div
+            style={{
+              boxShadow: ambientInnerGlow,
+            }}
+            className="pointer-events-none absolute inset-0 rounded-3xl transition-all duration-500 z-10"
+          />
+
           <video
             ref={videoRef}
             muted
@@ -465,19 +496,45 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
           />
 
           {/* Over-video HUD: Micro Level góc trên bên trái */}
-          <div className="absolute top-4 left-4 flex items-center gap-2 bg-black/60 backdrop-blur-md px-3.5 py-1.5 rounded-full border border-white/10 text-xs text-white">
+          <div className="absolute top-4 left-4 z-20 flex items-center gap-2 bg-black/60 backdrop-blur-md px-3.5 py-1.5 rounded-full border border-white/10 text-xs text-white">
             <Mic size={13} className={audioLevel > 15 ? 'text-emerald-400' : 'text-slate-400'} />
             <AudioVisualizer level={audioLevel} isRecording={isConnected} />
           </div>
 
           {/* Over-video HUD: Tốc độ WPM góc trên bên phải */}
-          <div className="absolute top-4 right-4 flex items-center gap-1.5 text-xs font-['JetBrains_Mono',monospace] bg-black/60 backdrop-blur-md px-3.5 py-1.5 rounded-full border border-white/10 text-white">
-            <Gauge size={13} className="text-emerald-400" />
+          <div
+            className={`absolute top-4 right-4 z-20 flex items-center gap-1.5 text-xs font-['JetBrains_Mono',monospace] backdrop-blur-md px-3.5 py-1.5 rounded-full border transition-all ${
+              isSpeakingFast
+                ? 'bg-amber-950/85 border-amber-500 text-amber-300'
+                : isSpeakingSlow
+                  ? 'bg-sky-950/85 border-sky-500 text-sky-300'
+                  : 'bg-black/60 border-white/10 text-white'
+            }`}
+          >
+            <Gauge
+              size={13}
+              className={
+                isSpeakingFast
+                  ? 'text-amber-400'
+                  : isSpeakingSlow
+                    ? 'text-sky-400'
+                    : 'text-emerald-400'
+              }
+            />
             <span>{latestWpm !== null ? `${latestWpm} WPM · ${wpmWindowSec}s gần đây` : `— · ${wpmEmptyLabel}`}</span>
+            {isSpeakingFast && <span className="text-[10px] font-bold text-amber-400 ml-1">(Nói hơi nhanh)</span>}
+            {isSpeakingSlow && <span className="text-[10px] font-bold text-sky-300 ml-1">(Nói hơi chậm)</span>}
           </div>
 
+          {/* Over-video HUD: Filler Word Tag (khi phát hiện từ đệm gần đây) */}
+          {recentFillerInfo && (
+            <div className="absolute top-14 right-4 z-20 animate-fade-in flex items-center gap-1.5 text-xs font-['JetBrains_Mono',monospace] bg-amber-950/90 border border-amber-500 text-amber-300 backdrop-blur-md px-3 py-1 rounded-full shadow-lg">
+              <span>⚡ Từ đệm: "{recentFillerInfo.word}"</span>
+            </div>
+          )}
+
           {/* Over-video HUD: Ánh mắt & Trạng thái phía dưới */}
-          <div className="absolute bottom-4 left-4 right-4 flex items-center justify-between pointer-events-none">
+          <div className="absolute bottom-4 left-4 right-4 z-20 flex items-center justify-between pointer-events-none">
             <div className="flex items-center gap-2 pointer-events-auto">
               <span
                 className={`text-xs px-3.5 py-1.5 rounded-xl backdrop-blur-md font-['JetBrains_Mono',monospace] border transition-all ${!landmarksReliable
@@ -508,8 +565,9 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
 
             {/* AI Assistant Pill in Video */}
             <div className="pointer-events-auto flex items-center gap-2">
-              <span className="text-[11px] font-['JetBrains_Mono',monospace] bg-black/60 text-slate-300 px-3 py-1.5 rounded-xl border border-white/10">
-                Gipformer 1.5 STT
+              <span className="text-[11px] font-['JetBrains_Mono',monospace] bg-black/60 text-emerald-400 px-3 py-1.5 rounded-xl border border-white/10 flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                Đang lắng nghe
               </span>
             </div>
           </div>
@@ -667,51 +725,91 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
         )}
 
         {/* 3. DYNAMIC SUBTITLE STREAM (Không lồng thẻ - Stream chữ hiển thị dưới dạng phụ đề điện ảnh) */}
-        <div
-          style={{
-            backgroundColor: 'var(--studio-surface)',
-            borderColor: 'var(--studio-border)',
-          }}
-          className="w-full rounded-2xl border p-4 space-y-2 transition-colors"
-        >
-          <div className="flex items-center justify-between text-xs">
-            <span
-              style={{ color: 'var(--studio-text-secondary)' }}
-              className="flex items-center gap-2 font-medium"
-            >
+        {!showSubtitle ? (
+          <div
+            style={{
+              backgroundColor: 'var(--studio-surface)',
+              borderColor: 'var(--studio-border)',
+            }}
+            className="w-full rounded-2xl border px-4 py-2.5 flex items-center justify-between text-xs transition-colors"
+          >
+            <div className="flex items-center gap-2">
               <span
                 style={{ backgroundColor: 'var(--studio-accent)' }}
                 className="w-2 h-2 rounded-full animate-pulse"
               />
-              Bản ghi nhận diện giọng nói tức thì (Real-time Subtitle)
-            </span>
-            <span
-              style={{ color: 'var(--studio-text-muted)' }}
-              className="font-['JetBrains_Mono',monospace] text-[11px]"
+              <span style={{ color: 'var(--studio-text-secondary)' }}>
+                Đang ghi nhận lời nói ({transcripts.length} đoạn)
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowSubtitle(true)}
+              style={{ color: 'var(--studio-accent)' }}
+              className="font-medium hover:underline text-[11px] font-['JetBrains_Mono',monospace]"
             >
-              {transcripts.length} đoạn phát biểu
-            </span>
+              [Hiện phụ đề]
+            </button>
           </div>
+        ) : (
+          <div
+            style={{
+              backgroundColor: 'var(--studio-surface)',
+              borderColor: 'var(--studio-border)',
+            }}
+            className="w-full rounded-2xl border p-4 space-y-2 transition-colors animate-fade-in"
+          >
+            <div className="flex items-center justify-between text-xs">
+              <span
+                style={{ color: 'var(--studio-text-secondary)' }}
+                className="flex items-center gap-2 font-medium"
+              >
+                <span
+                  style={{ backgroundColor: 'var(--studio-accent)' }}
+                  className="w-2 h-2 rounded-full animate-pulse"
+                />
+                Bản ghi nhận diện giọng nói tức thì
+              </span>
+              <div className="flex items-center gap-3">
+                <span
+                  style={{ color: 'var(--studio-text-muted)' }}
+                  className="font-['JetBrains_Mono',monospace] text-[11px]"
+                >
+                  {transcripts.length} đoạn phát biểu
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowSubtitle(false)}
+                  style={{ color: 'var(--studio-text-muted)' }}
+                  className="text-[11px] font-['JetBrains_Mono',monospace] hover:text-[var(--studio-text)]"
+                >
+                  [Ẩn phụ đề]
+                </button>
+              </div>
+            </div>
 
-          <div className="min-h-[44px] flex items-center">
-            {transcripts.length > 0 ? (
-              <p
-                style={{ color: 'var(--studio-text)' }}
-                className="text-sm font-medium leading-relaxed italic"
-              >
-                “{transcripts[transcripts.length - 1].transcript}”
-                {transcripts[transcripts.length - 1].is_final === false && <span className="ml-2 text-xs not-italic opacity-60">Đang nhận dạng…</span>}
-              </p>
-            ) : (
-              <p
-                style={{ color: 'var(--studio-text-muted)' }}
-                className="text-xs italic"
-              >
-                Hãy bắt đầu phát biểu trả lời, hệ thống Gipformer sẽ nhận dạng phụ đề trực tiếp tại đây...
-              </p>
-            )}
+            <div className="min-h-[44px] flex items-center">
+              {transcripts.length > 0 ? (
+                <p
+                  style={{ color: 'var(--studio-text)' }}
+                  className="text-sm font-medium leading-relaxed italic"
+                >
+                  “{transcripts[transcripts.length - 1].transcript}”
+                  {transcripts[transcripts.length - 1].is_final === false && (
+                    <span className="ml-2 text-xs not-italic opacity-60">Đang nhận dạng…</span>
+                  )}
+                </p>
+              ) : (
+                <p
+                  style={{ color: 'var(--studio-text-muted)' }}
+                  className="text-xs italic"
+                >
+                  Hãy bắt đầu phát biểu trả lời, hệ thống sẽ nhận dạng phụ đề trực tiếp tại đây...
+                </p>
+              )}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* ADAPTIVE FOLLOWUP (OpenAI-GPT-OSS-20B) */}
         {followupQuestion && (
@@ -757,23 +855,6 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
         className="w-full border-t px-8 py-4 flex flex-col sm:flex-row items-center justify-between gap-4 transition-colors"
       >
         <div className="flex items-center gap-3 text-xs">
-          {/* Ask AI Followup */}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleFollowup}
-            disabled={isLoadingFollowup || transcripts.length === 0}
-            icon={isLoadingFollowup ? <RefreshCw size={13} className="animate-spin" /> : <Sparkles size={13} />}
-            style={{
-              borderColor: 'var(--studio-border)',
-              backgroundColor: 'var(--studio-surface-subtle)',
-              color: 'var(--studio-text)',
-            }}
-            className="h-10 text-xs"
-          >
-            {isLoadingFollowup ? 'AI đang suy nghĩ...' : 'Hỏi sâu thêm về câu trả lời này (GPT-OSS-20B)'}
-          </Button>
-
           <span
             style={{ color: 'var(--studio-text-muted)' }}
             className="hidden md:inline font-['JetBrains_Mono',monospace] text-[11px]"
@@ -784,6 +865,24 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
 
         {/* Primary Next Action */}
         <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
+          {/* Ask AI Followup */}
+          <Button
+            variant="outline"
+            size="lg"
+            onClick={handleFollowup}
+            disabled={isLoadingFollowup || transcripts.length === 0}
+            icon={isLoadingFollowup ? <RefreshCw size={14} className="animate-spin" /> : <Sparkles size={14} />}
+            style={{
+              borderColor: 'var(--studio-accent)',
+              backgroundColor: 'var(--studio-surface-subtle)',
+              color: 'var(--studio-text)',
+            }}
+            className="h-11 px-5 font-bold border-2 hover:border-[var(--studio-accent)] hover:bg-[var(--studio-surface-hover)] shadow-sm text-xs sm:text-sm"
+            title="Yêu cầu AI hỏi sâu thêm dựa trên câu trả lời vừa phát biểu"
+          >
+            {isLoadingFollowup ? 'AI đang suy nghĩ...' : 'Hỏi sâu thêm'}
+          </Button>
+
           {currentIdx < questions.length - 1 ? (
             <Button
               variant="default"

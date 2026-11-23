@@ -45,17 +45,18 @@ export const V2AppLayout: React.FC<V2AppLayoutProps> = ({
       }}
       className="min-h-screen font-['Plus_Jakarta_Sans',sans-serif] flex flex-col justify-between selection:bg-blue-600 selection:text-white antialiased transition-colors duration-300"
     >
-      {/* 1. TOP STATUS BAR (Cockpit Bar) */}
-      <header
-        style={{
-          backgroundColor: 'var(--studio-surface)',
-          borderColor: 'var(--studio-border)',
-        }}
-        className="sticky top-0 z-40 w-full border-b backdrop-blur-md px-6 py-3.5 flex items-center justify-between transition-colors duration-300"
-      >
+      {/* 1. TOP STATUS BAR (Cockpit Bar) - Hidden in Live Studio Session */}
+      {currentScreen !== 'session' && (
+        <header
+          style={{
+            backgroundColor: 'var(--studio-surface)',
+            borderColor: 'var(--studio-border)',
+          }}
+          className="sticky top-0 z-40 w-full border-b backdrop-blur-md px-6 py-3.5 flex items-center justify-between transition-colors duration-300"
+        >
         {/* Left: Brand Identity */}
         <div className="flex items-center gap-3">
-          {currentScreen !== 'welcome' && onNavigateBack && currentScreen !== 'session' && (
+          {currentScreen !== 'welcome' && onNavigateBack && (
             <button
               type="button"
               onClick={onNavigateBack}
@@ -68,11 +69,8 @@ export const V2AppLayout: React.FC<V2AppLayoutProps> = ({
           )}
 
           <div
-            onClick={currentScreen !== 'session' ? onNavigateHome : undefined}
-            className={cn(
-              'flex items-center gap-2.5',
-              currentScreen !== 'session' && 'cursor-pointer group'
-            )}
+            onClick={onNavigateHome}
+            className="flex items-center gap-2.5 cursor-pointer group"
           >
             <div
               style={{ backgroundColor: 'var(--studio-accent)' }}
@@ -227,36 +225,34 @@ export const V2AppLayout: React.FC<V2AppLayoutProps> = ({
           </div>
         </div>
       </header>
+    )}
 
       {/* 2. BODY WORKSPACE */}
       <div className="flex-1 flex flex-col w-full relative">
         {children}
       </div>
 
-      {/* 3. SUBTLE BOTTOM DOCK */}
-      <footer
-        style={{
-          backgroundColor: 'var(--studio-surface)',
-          borderColor: 'var(--studio-border)',
-          color: 'var(--studio-text-muted)',
-        }}
-        className="w-full border-t px-6 py-3 flex items-center justify-between text-xs font-['JetBrains_Mono',monospace] transition-colors duration-300"
-      >
-        <div className="flex items-center gap-2">
-          <span
-            style={{ backgroundColor: 'var(--studio-accent)' }}
-            className="h-2 w-2 rounded-full animate-pulse"
-          />
-          <span style={{ color: 'var(--studio-text-secondary)' }}>
-            ENGINE: MEDIAPIPE FACE MESH & GIPFORMER STT · LLM: OPENAI-GPT-OSS-20B
-          </span>
-        </div>
-        <div className="hidden sm:block">
-          <span style={{ color: 'var(--studio-text-secondary)' }}>
-            HCI PRINCIPLES: ZERO-NESTED CARDS · WCAG AAA · FITTS & HICK
-          </span>
-        </div>
-      </footer>
+      {/* 3. SUBTLE BOTTOM DOCK - Hidden in Live Studio Session */}
+      {currentScreen !== 'session' && (
+        <footer
+          style={{
+            backgroundColor: 'var(--studio-surface)',
+            borderColor: 'var(--studio-border)',
+            color: 'var(--studio-text-muted)',
+          }}
+          className="w-full border-t px-6 py-3 flex items-center justify-between text-xs font-['JetBrains_Mono',monospace] transition-colors duration-300"
+        >
+          <div className="flex items-center gap-2">
+            <span
+              style={{ backgroundColor: 'var(--studio-accent)' }}
+              className="h-2 w-2 rounded-full animate-pulse"
+            />
+            <span style={{ color: 'var(--studio-text-secondary)' }}>
+              Xử lý khuôn mặt cục bộ trên trình duyệt · Dữ liệu không lưu video thô
+            </span>
+          </div>
+        </footer>
+      )}
     </div>
   );
 };

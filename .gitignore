@@ -228,3 +228,14 @@ node_modules/
 tailieu/
 
 docs/
+
+# Markdown documentation files
+*.md
+DESIGN.md
+
+# Docker compose overrides & configs
+docker-compose*.yml
+docker-compose*.yaml
+
+# Repomix & temporary pack artifacts
+repomix-output*

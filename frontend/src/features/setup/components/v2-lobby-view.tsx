@@ -19,6 +19,7 @@ import { Question, ScenarioSummary, SessionMode } from '../../../types';
 import { ConnectionStatus } from '../../../hooks/useInterviewSession';
 import { Button } from '../../../components/ui/button';
 import { Badge } from '../../../components/ui/badge';
+import { AudioVisualizer } from '../../../components/AudioVisualizer';
 import { useStudioTheme } from '../../../context/ThemeContext';
 import { cn } from '../../../utils/cn';
 
@@ -64,6 +65,7 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
     isMediaPipeReady,
     calibrateNeutral,
     neutralCalibrated,
+    audioLevel,
     faceDetected,
     startVideoTracking,
     stopVideoTracking,
@@ -84,15 +86,63 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
   const [streamReady, setStreamReady] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [micState, setMicState] = useState<'granted' | 'pending' | 'denied'>('pending');
+  const [testAudioLevel, setTestAudioLevel] = useState(0);
 
-  // Mic permission check
+  // Mic test & permission setup
   useEffect(() => {
+    let active = true;
+    let micStream: MediaStream | null = null;
+    let audioCtx: AudioContext | null = null;
+    let analyser: AnalyserNode | null = null;
+    let animId: number | null = null;
+
     navigator.mediaDevices?.getUserMedia({ audio: true })
       .then((stream) => {
+        if (!active) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        micStream = stream;
         setMicState('granted');
-        stream.getTracks().forEach((track) => track.stop());
+
+        try {
+          const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+          if (AudioContextClass) {
+            audioCtx = new AudioContextClass();
+            analyser = audioCtx.createAnalyser();
+            analyser.fftSize = 256;
+            const source = audioCtx.createMediaStreamSource(stream);
+            source.connect(analyser);
+
+            const dataArray = new Uint8Array(analyser.frequencyBinCount);
+            const updateLevel = () => {
+              if (!active || !analyser) return;
+              analyser.getByteFrequencyData(dataArray);
+              let sum = 0;
+              for (let i = 0; i < dataArray.length; i++) {
+                sum += dataArray[i];
+              }
+              const avg = sum / dataArray.length;
+              const normalized = Math.min(100, Math.round((avg / 128) * 100));
+              setTestAudioLevel(normalized);
+              animId = requestAnimationFrame(updateLevel);
+            };
+            updateLevel();
+          }
+        } catch {
+          // AudioContext fallback
+        }
       })
-      .catch(() => setMicState('denied'));
+      .catch(() => {
+        if (active) setMicState('denied');
+      });
+
+    return () => {
+      active = false;
+      if (animId) cancelAnimationFrame(animId);
+      audioCtx?.close().catch(() => {});
+      micStream?.getTracks().forEach((track) => track.stop());
+    };
   }, []);
 
   // Camera preview setup
@@ -161,17 +211,29 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
               <span>{streamReady ? 'Camera OK' : 'Camera chờ'}</span>
             </span>
 
-            <span
-              className={cn(
-                'flex items-center gap-1.5 px-2.5 py-1 rounded-full font-["JetBrains_Mono",monospace] text-[11px] border',
-                micState === 'granted'
-                  ? 'bg-emerald-950/60 text-emerald-400 border-emerald-800/50'
-                  : 'bg-amber-950/60 text-amber-400 border-amber-800/50'
+            <div className="flex items-center gap-2">
+              <span
+                className={cn(
+                  'flex items-center gap-1.5 px-2.5 py-1 rounded-full font-["JetBrains_Mono",monospace] text-[11px] border',
+                  micState === 'granted'
+                    ? 'bg-emerald-950/60 text-emerald-400 border-emerald-800/50'
+                    : 'bg-amber-950/60 text-amber-400 border-amber-800/50'
+                )}
+              >
+                <Mic size={12} />
+                <span>{micState === 'granted' ? 'Micro OK' : 'Cần quyền Mic'}</span>
+              </span>
+
+              {micState === 'granted' && (
+                <div
+                  style={{ borderColor: 'var(--studio-border)' }}
+                  className="px-2 py-0.5 rounded-full border bg-black/40 flex items-center"
+                  title="Thanh đo âm lượng Micro trực tiếp"
+                >
+                  <AudioVisualizer level={testAudioLevel || audioLevel} isRecording={true} />
+                </div>
               )}
-            >
-              <Mic size={12} />
-              <span>{micState === 'granted' ? 'Micro OK' : 'Cần quyền Mic'}</span>
-            </span>
+            </div>
 
             <span
               className={cn(
@@ -208,7 +270,7 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
             style={{ color: 'var(--studio-text-secondary)' }}
             className="text-xs font-bold uppercase tracking-wider font-['JetBrains_Mono',monospace]"
           >
-            01 / CHỌN VỊ TRÍ PHỎNG VẤN
+            BƯỚC 01 · CHỌN VỊ TRÍ PHỎNG VẤN
           </span>
           <span
             style={{ color: 'var(--studio-accent)' }}
@@ -355,7 +417,7 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
         <div className="flex items-center justify-between">
           <div>
             <span className="text-[11px] font-bold text-blue-400 uppercase tracking-wider block font-['JetBrains_Mono',monospace]">
-              BƯỚC 03 · HIỆU CHUẨN TƯ THẾ & NGƯỠNG THAM KHẢO
+              BƯỚC 02 · HIỆU CHUẨN TƯ THẾ & NGƯỠNG THAM KHẢO
             </span>
             <span className="text-xs text-slate-300 font-medium">
               Chọn vị trí ngồi thực tế và mức độ nhạy trước khi bắt đầu
@@ -482,15 +544,22 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
       </div>
 
       {/* 4. CHỌN CHẾ ĐỘ PHẢN HỒI & NÚT BẮT ĐẦU FITTS'S LAW (BOTTOM CONTROLS) */}
-      <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center pt-2">
-        {/* Chế độ phản hồi (5 cols) */}
-        <div
-          style={{
-            backgroundColor: 'var(--studio-surface)',
-            borderColor: 'var(--studio-border)',
-          }}
-          className="md:col-span-5 flex items-center gap-2 p-1.5 rounded-2xl border transition-colors"
+      <div className="space-y-2 pt-2">
+        <span
+          style={{ color: 'var(--studio-text-secondary)' }}
+          className="text-xs font-bold uppercase tracking-wider font-['JetBrains_Mono',monospace] block"
         >
+          BƯỚC 03 · CHẾ ĐỘ PHẢN HỒI
+        </span>
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
+          {/* Chế độ phản hồi (5 cols) */}
+          <div
+            style={{
+              backgroundColor: 'var(--studio-surface)',
+              borderColor: 'var(--studio-border)',
+            }}
+            className="md:col-span-5 flex items-center gap-2 p-1.5 rounded-2xl border transition-colors"
+          >
           <button
             type="button"
             onClick={() => onModeChange('B')}
@@ -536,6 +605,7 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
             <p className="text-xs text-rose-400 text-center mt-2 font-medium">{startError}</p>
           )}
         </div>
+      </div>
       </div>
     </div>
   );
