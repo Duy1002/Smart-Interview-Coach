@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   Clock,
   Compass,
-  FileText,
   Gauge,
   Home,
   Info,
@@ -40,6 +39,17 @@ interface V2ExecutiveReportProps {
 type ReportTab = 'overview' | 'timeline' | 'transcript';
 type TimelineFilter = 'all' | 'alerts' | 'suppressed' | 'issues';
 type TranscriptFilter = 'all' | 'warnings' | 'fillers' | 'failed';
+
+const SESSION_HISTORY_KEY = 'sic_session_history_v1';
+
+interface StoredSessionSnapshot {
+  session_id: string;
+  saved_at: number;
+  average_wpm: number | null;
+  filler_count: number;
+  filler_ratio_pct: number | null;
+  gaze_contact_percentage: number | null;
+}
 
 const formatSec = (seconds: number) =>
   `${Math.floor(seconds / 60)}m ${String(Math.round(seconds % 60)).padStart(2, '0')}s`;
@@ -79,20 +89,24 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
   const [activeTab, setActiveTab] = useState<ReportTab>('overview');
   const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>('all');
   const [transcriptFilter, setTranscriptFilter] = useState<TranscriptFilter>('all');
+  const [transcriptQuery, setTranscriptQuery] = useState('');
   const [selectedEventIdx, setSelectedEventIdx] = useState<number | null>(null);
   const [selectedSegmentIdx, setSelectedSegmentIdx] = useState<number | null>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const transcriptItemRefs = useRef<{ [key: number]: HTMLDivElement | null }>({});
 
-  // Auto-scroll to selected segment when chosen from chart or timeline
+  // Auto-scroll to selected segment when viewing Transcript tab
   useEffect(() => {
-    if (selectedSegmentIdx !== null) {
-      const el = transcriptItemRefs.current[selectedSegmentIdx];
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
+    if (activeTab === 'transcript' && selectedSegmentIdx !== null) {
+      const timer = window.setTimeout(() => {
+        const el = transcriptItemRefs.current[selectedSegmentIdx];
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }, 60);
+      return () => window.clearTimeout(timer);
     }
-  }, [selectedSegmentIdx]);
+  }, [activeTab, selectedSegmentIdx]);
 
   // N18: Distinguish true 0 from unmeasured data
   const completeness = summary.data_completeness;
@@ -193,16 +207,34 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
     return items.sort((a, b) => a.startSec - b.startSec);
   }, [summary.transcripts, summary.target_wpm_range, timelineEvents, sttFailedSegments]);
 
+  const transcriptCounts = useMemo(() => {
+    let warnings = 0;
+    let fillers = 0;
+    let failed = 0;
+    for (const item of combinedTranscripts) {
+      if (item.kind === 'failed') {
+        failed += 1;
+      } else {
+        if (item.warnings.length > 0) warnings += 1;
+        if ((item.segment.fillers?.length || 0) > 0) fillers += 1;
+      }
+    }
+    return { all: combinedTranscripts.length, warnings, fillers, failed };
+  }, [combinedTranscripts]);
+
   const filteredTranscripts = useMemo(() => {
+    const q = transcriptQuery.trim().toLowerCase();
     return combinedTranscripts.filter((item) => {
-      if (transcriptFilter === 'all') return true;
-      if (transcriptFilter === 'failed') return item.kind === 'failed';
-      if (item.kind !== 'speech') return false;
-      if (transcriptFilter === 'warnings') return item.warnings.length > 0;
-      if (transcriptFilter === 'fillers') return (item.segment.fillers?.length || 0) > 0;
+      if (transcriptFilter === 'failed' && item.kind !== 'failed') return false;
+      if (transcriptFilter === 'warnings' && (item.kind !== 'speech' || item.warnings.length === 0)) return false;
+      if (transcriptFilter === 'fillers' && (item.kind !== 'speech' || (item.segment.fillers?.length || 0) === 0)) return false;
+      if (q) {
+        if (item.kind === 'failed') return false;
+        return item.segment.transcript.toLowerCase().includes(q);
+      }
       return true;
     });
-  }, [combinedTranscripts, transcriptFilter]);
+  }, [combinedTranscripts, transcriptFilter, transcriptQuery]);
 
   const getChartColors = () => {
     switch (theme) {
@@ -246,44 +278,97 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
   if (!hasVision) completenessWarnings.push('Không có dữ liệu camera hợp lệ — chỉ số hướng mặt hiển thị là "Không đo được" thay cho 0% hay 100%.');
   if (sttFailedCount > 0) completenessWarnings.push(`Có ${sttFailedCount} đoạn âm thanh không nhận dạng được — chỉ số WPM chỉ tính trên các đoạn đã chốt.`);
 
+  // Lightweight localStorage progress comparison vs previous session
+  const [previousSession, setPreviousSession] = useState<StoredSessionSnapshot | null>(null);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(SESSION_HISTORY_KEY);
+      const history: StoredSessionSnapshot[] = raw ? JSON.parse(raw) : [];
+      const prev = [...history].reverse().find((h) => h.session_id !== summary.session_id) || null;
+      setPreviousSession(prev);
+
+      if (hasSpeech || hasVision) {
+        const currentSnap: StoredSessionSnapshot = {
+          session_id: summary.session_id,
+          saved_at: Date.now(),
+          average_wpm: hasSpeech ? summary.average_wpm : null,
+          filler_count: summary.fillers.total_count,
+          filler_ratio_pct: fillerRatioPct,
+          gaze_contact_percentage: hasVision ? summary.gaze_contact_percentage : null,
+        };
+        const nextHistory = [
+          ...history.filter((h) => h.session_id !== summary.session_id),
+          currentSnap,
+        ].slice(-10);
+        window.localStorage.setItem(SESSION_HISTORY_KEY, JSON.stringify(nextHistory));
+      }
+    } catch {
+      // Ignore storage quota/privacy mode errors
+    }
+  }, [summary.session_id, hasSpeech, hasVision, summary.average_wpm, summary.fillers.total_count, fillerRatioPct, summary.gaze_contact_percentage]);
+
+  // Redundant Coding status badges for KPI cards
+  const [minWpm, maxWpm] = summary.target_wpm_range;
+  const wpmStatus = useMemo(() => {
+    if (!hasSpeech || summary.average_wpm === null) return null;
+    if (summary.average_wpm > maxWpm) return { label: '↑ Hơi nhanh', tone: 'bg-amber-500/15 text-amber-400 border-amber-500/35' };
+    if (summary.average_wpm < minWpm) return { label: '↓ Hơi chậm', tone: 'bg-sky-500/15 text-sky-400 border-sky-500/35' };
+    return { label: '✓ Đạt chuẩn', tone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/35' };
+  }, [hasSpeech, summary.average_wpm, minWpm, maxWpm]);
+
+  const fillerStatus = useMemo(() => {
+    if (fillerRatioPct === null) return null;
+    if (fillerRatioPct <= 2) return { label: '✓ Rất ít', tone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/35' };
+    if (fillerRatioPct <= 5) return { label: 'Cần giảm', tone: 'bg-amber-500/15 text-amber-400 border-amber-500/35' };
+    return { label: '⚠ Hơi nhiều', tone: 'bg-rose-500/15 text-rose-400 border-rose-500/35' };
+  }, [fillerRatioPct]);
+
+  const gazeStatus = useMemo(() => {
+    if (!hasVision || summary.gaze_contact_percentage === null) return null;
+    if (summary.gaze_contact_percentage >= 75) return { label: '✓ Ổn định', tone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/35' };
+    return { label: 'Cần chú ý', tone: 'bg-amber-500/15 text-amber-400 border-amber-500/35' };
+  }, [hasVision, summary.gaze_contact_percentage]);
+
+  // Top 3 Moments needing attention (auto-ranked by WPM deviation, fillers & vision warnings)
+  const topMoments = useMemo(() => {
+    const scored = combinedTranscripts
+      .filter((item): item is Extract<CombinedTranscriptItem, { kind: 'speech' }> => item.kind === 'speech')
+      .map((item) => {
+        const fillerCount = item.segment.fillers?.length || 0;
+        const wpmExcess = item.segment.wpm > maxWpm ? item.segment.wpm - maxWpm : 0;
+        const wpmDeficit = item.segment.wpm > 0 && item.segment.wpm < minWpm && item.segment.word_count >= 4 ? minWpm - item.segment.wpm : 0;
+        const hasVisionWarn = item.warnings.includes('Lệch hướng đầu');
+        const score = wpmExcess * 1.2 + wpmDeficit * 0.8 + fillerCount * 22 + (hasVisionWarn ? 25 : 0);
+        const speechIdx = summary.transcripts.findIndex((s) => s === item.segment || s.segment_id === item.segment.segment_id);
+        return { item, score, fillerCount, speechIdx };
+      })
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 3);
+    return scored;
+  }, [combinedTranscripts, maxWpm, minWpm, summary.transcripts]);
+
   return (
-    <div className="w-full flex-1 flex flex-col justify-start px-4 sm:px-8 py-8 max-w-6xl mx-auto space-y-6 animate-fade-in select-none">
-      {/* 1. EXECUTIVE HERO BANNER (Giữ nguyên pattern V2) */}
+    <div className="w-full flex-1 flex flex-col justify-start px-4 sm:px-6 py-4 max-w-6xl mx-auto space-y-4 animate-fade-in select-none">
+      {/* 1. EXECUTIVE HERO BANNER (COMPACT & CLEAN) */}
       <div
         style={{ borderColor: 'var(--studio-border)' }}
-        className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6 pb-6 border-b transition-colors"
+        className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 pb-3 border-b transition-colors"
       >
-        <div className="space-y-1.5">
-          <div className="flex items-center gap-2">
-            <span
-              style={{
-                backgroundColor: 'var(--studio-badge-bg)',
-                color: 'var(--studio-badge-text)',
-                borderColor: 'var(--studio-badge-border)',
-              }}
-              className="text-[11px] font-bold tracking-widest uppercase font-['JetBrains_Mono',monospace] px-3 py-1 rounded-full border"
-            >
-              PRACTICE SESSION SUMMARY
-            </span>
-            <span
-              style={{ color: 'var(--studio-text-muted)' }}
-              className="text-xs font-['JetBrains_Mono',monospace]"
-            >
-              #{summary.session_id}
-            </span>
-          </div>
+        <div className="space-y-0.5">
           <h1
             style={{ color: 'var(--studio-text)' }}
-            className="text-3xl sm:text-4xl font-extrabold tracking-tight"
+            className="text-2xl sm:text-3xl font-extrabold tracking-tight"
           >
-            Báo Cáo Phân Tích Phong Thái Trình Bày
+            Báo Cáo Phong Thái Trình Bày
           </h1>
-          <p
-            style={{ color: 'var(--studio-text-secondary)' }}
-            className="text-xs max-w-xl"
+          <span
+            style={{ color: 'var(--studio-text-muted)' }}
+            className="text-[11px] font-['JetBrains_Mono',monospace] opacity-70"
           >
-            Phản hồi khách quan về nhịp điệu phát âm, kiểm soát từ đệm và hướng tương tác camera, giúp bạn tự quan sát và hoàn thiện phong thái giao tiếp.
-          </p>
+            Phiên #{summary.session_id}
+          </span>
         </div>
 
         {/* Action Controls */}
@@ -408,26 +493,36 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
           role="tabpanel"
           id="report-panel-overview"
           aria-labelledby="report-tab-overview"
-          className="space-y-6 animate-fade-in"
+          className="space-y-4 animate-fade-in"
         >
-          {/* 4 KEY METRICS */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          {/* 4 KEY METRICS WITH REDUNDANT CODING STATUS PILLS */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
             {/* Tốc độ WPM */}
             <div
               style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
-              className="p-5 rounded-2xl border space-y-1.5 transition-colors"
+              className="p-4 rounded-2xl border space-y-1.5 transition-colors"
             >
-              <div style={{ color: 'var(--studio-text-secondary)' }} className="flex items-center justify-between text-xs">
-                <span className="flex items-center gap-1.5">
+              <div style={{ color: 'var(--studio-text-secondary)' }} className="flex items-center justify-between gap-1 text-xs">
+                <span className="flex items-center gap-1.5 font-medium">
                   <Gauge size={14} style={{ color: 'var(--studio-accent)' }} /> Tốc độ nói
                 </span>
-                <span className="font-['JetBrains_Mono',monospace] text-[11px]">WPM</span>
+                {wpmStatus && (
+                  <span className={cn('text-[10px] font-bold px-2 py-0.5 rounded-full border whitespace-nowrap', wpmStatus.tone)}>
+                    {wpmStatus.label}
+                  </span>
+                )}
               </div>
               <div
                 style={{ color: 'var(--studio-text)' }}
-                className={cn("font-extrabold font-['JetBrains_Mono',monospace]", hasSpeech && summary.average_wpm !== null ? 'text-3xl' : 'text-lg pt-1')}
+                className={cn("font-extrabold font-['JetBrains_Mono',monospace]", hasSpeech && summary.average_wpm !== null ? 'text-2xl sm:text-3xl' : 'text-lg pt-1')}
               >
-                {hasSpeech && summary.average_wpm !== null ? summary.average_wpm : 'Không đo được'}
+                {hasSpeech && summary.average_wpm !== null ? (
+                  <>
+                    {summary.average_wpm} <span className="text-xs font-semibold opacity-60">WPM</span>
+                  </>
+                ) : (
+                  'Không đo được'
+                )}
               </div>
               <span style={{ color: 'var(--studio-text-muted)' }} className="text-[11px] block truncate">
                 {hasSpeech ? `Chuẩn: ${summary.target_wpm_range[0]}–${summary.target_wpm_range[1]} WPM` : 'Chưa có lời nói'}
@@ -437,17 +532,21 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
             {/* Từ đệm (% và số lần) */}
             <div
               style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
-              className="p-5 rounded-2xl border space-y-1.5 transition-colors"
+              className="p-4 rounded-2xl border space-y-1.5 transition-colors"
             >
-              <div style={{ color: 'var(--studio-text-secondary)' }} className="flex items-center justify-between text-xs">
-                <span className="flex items-center gap-1.5">
+              <div style={{ color: 'var(--studio-text-secondary)' }} className="flex items-center justify-between gap-1 text-xs">
+                <span className="flex items-center gap-1.5 font-medium">
                   <MessageSquare size={14} className="text-amber-500" /> Từ đệm
                 </span>
-                <span className="font-['JetBrains_Mono',monospace] text-[11px]">TỈ LỆ</span>
+                {fillerStatus && (
+                  <span className={cn('text-[10px] font-bold px-2 py-0.5 rounded-full border whitespace-nowrap', fillerStatus.tone)}>
+                    {fillerStatus.label}
+                  </span>
+                )}
               </div>
               <div
                 style={{ color: 'var(--studio-text)' }}
-                className={cn("font-extrabold font-['JetBrains_Mono',monospace]", fillerRatioPct !== null ? 'text-3xl' : 'text-lg pt-1')}
+                className={cn("font-extrabold font-['JetBrains_Mono',monospace]", fillerRatioPct !== null ? 'text-2xl sm:text-3xl' : 'text-lg pt-1')}
               >
                 {fillerRatioPct !== null ? `${fillerRatioPct}%` : 'Không đo được'}
               </div>
@@ -459,15 +558,14 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
             {/* Thời gian */}
             <div
               style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
-              className="p-5 rounded-2xl border space-y-1.5 transition-colors"
+              className="p-4 rounded-2xl border space-y-1.5 transition-colors"
             >
-              <div style={{ color: 'var(--studio-text-secondary)' }} className="flex items-center justify-between text-xs">
-                <span className="flex items-center gap-1.5">
+              <div style={{ color: 'var(--studio-text-secondary)' }} className="flex items-center justify-between gap-1 text-xs">
+                <span className="flex items-center gap-1.5 font-medium">
                   <Clock size={14} className="text-emerald-500" /> Thời gian
                 </span>
-                <span className="font-['JetBrains_Mono',monospace] text-[11px]">PHIÊN</span>
               </div>
-              <div style={{ color: 'var(--studio-text)' }} className="text-3xl font-extrabold font-['JetBrains_Mono',monospace]">
+              <div style={{ color: 'var(--studio-text)' }} className="text-2xl sm:text-3xl font-extrabold font-['JetBrains_Mono',monospace]">
                 {formatSec(summary.total_duration_sec)}
               </div>
               <span style={{ color: 'var(--studio-text-muted)' }} className="text-[11px] block truncate">
@@ -478,31 +576,162 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
             {/* Hướng mặt (Camera) */}
             <div
               style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
-              className="p-5 rounded-2xl border space-y-1.5 transition-colors"
+              className="p-4 rounded-2xl border space-y-1.5 transition-colors"
             >
-              <div style={{ color: 'var(--studio-text-secondary)' }} className="flex items-center justify-between text-xs">
-                <span className="flex items-center gap-1.5">
+              <div style={{ color: 'var(--studio-text-secondary)' }} className="flex items-center justify-between gap-1 text-xs">
+                <span className="flex items-center gap-1.5 font-medium">
                   <Compass size={14} style={{ color: 'var(--studio-accent)' }} /> Hướng mặt
                 </span>
-                <span className="font-['JetBrains_Mono',monospace] text-[11px]">HEAD POSE</span>
+                {gazeStatus && (
+                  <span className={cn('text-[10px] font-bold px-2 py-0.5 rounded-full border whitespace-nowrap', gazeStatus.tone)}>
+                    {gazeStatus.label}
+                  </span>
+                )}
               </div>
               <div
                 style={{ color: 'var(--studio-text)' }}
-                className={cn("font-extrabold font-['JetBrains_Mono',monospace]", hasVision && summary.gaze_contact_percentage !== null ? 'text-3xl' : 'text-lg pt-1')}
+                className={cn("font-extrabold font-['JetBrains_Mono',monospace]", hasVision && summary.gaze_contact_percentage !== null ? 'text-2xl sm:text-3xl' : 'text-lg pt-1')}
               >
                 {hasVision && summary.gaze_contact_percentage !== null ? `${summary.gaze_contact_percentage}%` : 'Không đo được'}
               </div>
               <span style={{ color: 'var(--studio-text-muted)' }} className="text-[11px] block truncate">
-                {hasVision ? 'Ước lượng góc đầu MediaPipe' : 'Chưa có dữ liệu camera'}
+                {hasVision ? 'Ước lượng hướng đầu (Camera-facing)' : 'Chưa có dữ liệu camera'}
               </span>
             </div>
           </div>
 
-          {/* GỢI Ý LUYỆN TẬP & TẦN SUẤT TỪ ĐỆM */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* SO SÁNH TIẾN BỘ VỚI PHIÊN TRƯỚC (LocalStorage) */}
+          {previousSession && (
+            <div
+              style={{
+                backgroundColor: 'var(--studio-surface)',
+                borderColor: 'var(--studio-border)',
+              }}
+              className="px-4 py-2.5 rounded-2xl border flex flex-wrap items-center justify-between gap-3 text-xs"
+            >
+              <span style={{ color: 'var(--studio-text-secondary)' }} className="font-semibold flex items-center gap-1.5">
+                <Sparkles size={13} style={{ color: 'var(--studio-accent)' }} />
+                So với phiên trước:
+              </span>
+              <div className="flex flex-wrap items-center gap-4 font-['JetBrains_Mono',monospace] text-[11px]">
+                {hasSpeech && summary.average_wpm !== null && previousSession.average_wpm !== null && (
+                  <span style={{ color: 'var(--studio-text)' }}>
+                    Tốc độ: <span className="opacity-60">{previousSession.average_wpm}</span> →{' '}
+                    <span className="font-bold">{summary.average_wpm} WPM</span>
+                  </span>
+                )}
+                {hasSpeech && (
+                  <span style={{ color: 'var(--studio-text)' }}>
+                    Từ đệm: <span className="opacity-60">{previousSession.filler_count}</span> →{' '}
+                    <span
+                      className={cn(
+                        'font-bold',
+                        summary.fillers.total_count < previousSession.filler_count
+                          ? 'text-emerald-400'
+                          : summary.fillers.total_count > previousSession.filler_count
+                            ? 'text-amber-400'
+                            : ''
+                      )}
+                    >
+                      {summary.fillers.total_count} lần
+                      {previousSession.filler_count > 0 && summary.fillers.total_count !== previousSession.filler_count && (
+                        <> ({summary.fillers.total_count < previousSession.filler_count ? '' : '+'}{Math.round(((summary.fillers.total_count - previousSession.filler_count) / previousSession.filler_count) * 100)}%)</>
+                      )}
+                    </span>
+                  </span>
+                )}
+                {hasVision && summary.gaze_contact_percentage !== null && previousSession.gaze_contact_percentage !== null && (
+                  <span style={{ color: 'var(--studio-text)' }}>
+                    Hướng mặt: <span className="opacity-60">{previousSession.gaze_contact_percentage}%</span> →{' '}
+                    <span
+                      className={cn(
+                        'font-bold',
+                        summary.gaze_contact_percentage > previousSession.gaze_contact_percentage
+                          ? 'text-emerald-400'
+                          : summary.gaze_contact_percentage < previousSession.gaze_contact_percentage
+                            ? 'text-amber-400'
+                            : ''
+                      )}
+                    >
+                      {summary.gaze_contact_percentage}%
+                      {summary.gaze_contact_percentage !== previousSession.gaze_contact_percentage && (
+                        <> ({summary.gaze_contact_percentage > previousSession.gaze_contact_percentage ? '+' : ''}{Math.round(summary.gaze_contact_percentage - previousSession.gaze_contact_percentage)}%)</>
+                      )}
+                    </span>
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TOP 3 KHOẢNH KHẮC CẦN CHÚ Ý NHẤT */}
+          {topMoments.length > 0 && (
             <div
               style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
-              className="lg:col-span-7 p-6 rounded-3xl border space-y-3"
+              className="p-4 rounded-2xl border space-y-2.5"
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Zap size={15} className="text-amber-500" />
+                  <h3 style={{ color: 'var(--studio-text)' }} className="text-sm font-bold">
+                    {topMoments.length} khoảnh khắc cần chú ý nhất
+                  </h3>
+                </div>
+                <span style={{ color: 'var(--studio-text-muted)' }} className="text-[11px]">
+                  Nhấp vào một đoạn để mở trong Bản ghi
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {topMoments.map(({ item, fillerCount, speechIdx }, i) => (
+                  <button
+                    key={item.segment.segment_id || i}
+                    type="button"
+                    onClick={() => {
+                      if (speechIdx >= 0) setSelectedSegmentIdx(speechIdx);
+                      setTranscriptFilter('all');
+                      setTranscriptQuery('');
+                      setActiveTab('transcript');
+                    }}
+                    style={{
+                      backgroundColor: 'var(--studio-surface-subtle)',
+                      borderColor: 'var(--studio-border)',
+                    }}
+                    className="text-left p-3 rounded-xl border hover:border-[var(--studio-accent)] transition-all space-y-1.5 flex flex-col justify-between"
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-['JetBrains_Mono',monospace]">
+                        <span style={{ color: 'var(--studio-accent)' }} className="font-bold">
+                          {formatSec(item.startSec)}
+                        </span>
+                        <div className="flex flex-wrap gap-1">
+                          {item.warnings.slice(0, 1).map((w, wIdx) => (
+                            <span key={wIdx} className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 text-[10px] font-semibold">
+                              {w}
+                            </span>
+                          ))}
+                          {fillerCount > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-400 text-[10px] font-semibold">
+                              {fillerCount} từ đệm
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <p style={{ color: 'var(--studio-text)' }} className="text-xs leading-relaxed line-clamp-2">
+                        {renderHighlightedTranscript(item.segment.transcript, item.segment.fillers || [])}
+                      </p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* GỢI Ý LUYỆN TẬP & TẦN SUẤT TỪ ĐỆM */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            <div
+              style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
+              className="lg:col-span-7 p-4 rounded-2xl border space-y-2.5"
             >
               <div className="flex items-center gap-2">
                 <Sparkles size={16} className="text-amber-500" />
@@ -521,7 +750,7 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
                         borderColor: 'var(--studio-border)',
                         color: 'var(--studio-text)',
                       }}
-                      className="flex items-start gap-2.5 p-3.5 rounded-xl border leading-relaxed"
+                      className="flex items-start gap-2.5 p-3 rounded-xl border leading-relaxed"
                     >
                       <span style={{ color: 'var(--studio-accent)' }} className="font-bold text-sm leading-none">•</span>
                       <span>{rec}</span>
@@ -537,7 +766,7 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
 
             <div
               style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
-              className="lg:col-span-5 p-6 rounded-3xl border space-y-3"
+              className="lg:col-span-5 p-4 rounded-2xl border space-y-2.5"
             >
               <h3 style={{ color: 'var(--studio-text)' }} className="text-sm font-bold">
                 Tần suất từ đệm đã dùng
@@ -661,14 +890,15 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
                 </h3>
                 <div className="flex flex-wrap gap-1.5">
                   {([
-                    { id: 'all', label: 'Tất cả' },
-                    { id: 'alerts', label: 'Cảnh báo' },
-                    { id: 'suppressed', label: 'Đã chặn' },
-                    { id: 'issues', label: 'Sự cố' },
-                  ] as Array<{ id: TimelineFilter; label: string }>).map((f) => (
+                    { id: 'all', label: 'Tất cả', title: 'Hiển thị mọi sự kiện trong phiên' },
+                    { id: 'alerts', label: 'Cảnh báo', title: 'Các cảnh báo đã hiển thị cho ứng viên' },
+                    { id: 'suppressed', label: 'Đã giảm nhiễu', title: 'Cảnh báo được hệ thống tự động ẩn bởi cooldown để tránh làm phiền' },
+                    { id: 'issues', label: 'Sự cố', title: 'Gián đoạn micro, camera hoặc nhận dạng giọng nói' },
+                  ] as Array<{ id: TimelineFilter; label: string; title: string }>).map((f) => (
                     <button
                       key={f.id}
                       type="button"
+                      title={f.title}
                       onClick={() => {
                         setTimelineFilter(f.id);
                         setSelectedEventIdx(null);
@@ -763,103 +993,74 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
             </div>
           </div>
 
-          {/* Synchronized Full Transcript list under chart & timeline */}
-          <div
-            style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
-            className="p-6 rounded-3xl border space-y-4"
-          >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <FileText size={16} style={{ color: 'var(--studio-accent)' }} />
-                <h3 style={{ color: 'var(--studio-text)' }} className="text-sm font-bold">
-                  Chi tiết đoạn phát biểu (Full Transcript)
-                </h3>
+          {/* Compact Selected Moment Inspector (Replaces duplicated Full Transcript in Timeline tab) */}
+          {selectedSegmentIdx !== null && summary.transcripts[selectedSegmentIdx] && (
+            <div
+              style={{
+                backgroundColor: 'var(--studio-surface)',
+                borderColor: 'var(--studio-accent)',
+              }}
+              className="p-4 rounded-2xl border space-y-2 animate-fade-in"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 font-['JetBrains_Mono',monospace]">
+                  <span style={{ color: 'var(--studio-accent)' }} className="font-bold">
+                    ĐOẠN ĐANG CHỌN #{selectedSegmentIdx + 1}/{summary.transcripts.length}
+                  </span>
+                  <span style={{ color: 'var(--studio-text-muted)' }}>
+                    · {formatSec(summary.transcripts[selectedSegmentIdx].speech_start_sec ?? summary.transcripts[selectedSegmentIdx].timestamp)} · {summary.transcripts[selectedSegmentIdx].wpm} WPM
+                  </span>
+                </div>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTranscriptFilter('all');
+                      setTranscriptQuery('');
+                      setActiveTab('transcript');
+                    }}
+                    style={{ color: 'var(--studio-accent)' }}
+                    className="text-xs font-bold hover:underline"
+                  >
+                    Mở trong Bản ghi đầy đủ →
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSegmentIdx(null)}
+                    style={{ color: 'var(--studio-text-muted)' }}
+                    className="text-xs hover:text-[var(--studio-text)]"
+                  >
+                    Đóng
+                  </button>
+                </div>
               </div>
-              {selectedSegmentIdx !== null ? (
-                <span className="text-xs px-2.5 py-1 rounded-full bg-blue-500/20 text-blue-400 font-['JetBrains_Mono',monospace] font-semibold border border-blue-500/40">
-                  ✓ Đang chọn đoạn #{selectedSegmentIdx + 1}/{summary.transcripts.length}
-                </span>
-              ) : (
-                <span style={{ color: 'var(--studio-text-muted)' }} className="text-xs">
-                  Nhấp vào một điểm trên biểu đồ WPM hoặc một sự kiện để tô sáng đoạn phát biểu
-                </span>
-              )}
+              <p style={{ color: 'var(--studio-text)' }} className="text-sm leading-relaxed">
+                {renderHighlightedTranscript(
+                  summary.transcripts[selectedSegmentIdx].transcript,
+                  summary.transcripts[selectedSegmentIdx].fillers || []
+                )}
+              </p>
             </div>
-
-            <div className="space-y-3">
-              {summary.transcripts.length ? (
-                summary.transcripts.map((segment, idx) => {
-                  const isSelected = selectedSegmentIdx === idx;
-                  return (
-                    <div
-                      key={`${segment.timestamp}-${idx}`}
-                      ref={(el) => {
-                        transcriptItemRefs.current[idx] = el;
-                      }}
-                      style={{
-                        backgroundColor: isSelected ? 'var(--studio-surface-hover)' : 'var(--studio-surface-subtle)',
-                        borderColor: isSelected ? 'var(--studio-accent)' : 'var(--studio-border)',
-                        boxShadow: isSelected ? '0 0 16px var(--studio-accent-glow)' : 'none',
-                      }}
-                      className={cn(
-                        "p-4 rounded-2xl border transition-all duration-200",
-                        isSelected && "ring-2 ring-blue-500/50"
-                      )}
-                    >
-                      <div className="flex items-center justify-between mb-1.5 text-xs">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-slate-300 font-['JetBrains_Mono',monospace]">
-                            Đoạn #{idx + 1} · {formatSec(segment.timestamp)} ({segment.duration_sec}s)
-                          </span>
-                          {isSelected && (
-                            <span className="text-[10px] bg-blue-500 text-white font-bold px-1.5 py-0.5 rounded font-['JetBrains_Mono',monospace]">
-                              ĐANG CHỌN TỪ BIỂU ĐỒ
-                            </span>
-                          )}
-                        </div>
-                        <span className="font-['JetBrains_Mono',monospace] text-blue-400 font-bold">
-                          {segment.wpm} WPM
-                        </span>
-                      </div>
-                      <p style={{ color: 'var(--studio-text)' }} className="text-sm leading-relaxed">
-                        {renderHighlightedTranscript(segment.transcript, segment.fillers || [])}
-                      </p>
-                    </div>
-                  );
-                })
-              ) : (
-                <p style={{ color: 'var(--studio-text-muted)' }} className="text-xs py-4 text-center">
-                  Phiên này chưa có đoạn phát biểu nào được ghi nhận.
-                </p>
-              )}
-            </div>
-          </div>
+          )}
         </div>
       )}
 
-      {/* 6. TAB PANEL 3: BẢN GHI (Enhanced Full Transcript with Warnings & Inline Fillers) */}
+      {/* 6. TAB PANEL 3: BẢN GHI (Enhanced Full Transcript with Filters, Search & Inline Fillers) */}
       {activeTab === 'transcript' && (
         <div
           role="tabpanel"
           id="report-panel-transcript"
           aria-labelledby="report-tab-transcript"
           style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
-          className="p-6 rounded-3xl border space-y-4 animate-fade-in"
+          className="p-5 rounded-3xl border space-y-3.5 animate-fade-in"
         >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <FileText size={16} style={{ color: 'var(--studio-accent)' }} />
-              <h3 style={{ color: 'var(--studio-text)' }} className="text-sm font-bold">
-                Toàn bộ lời nói & Cảnh báo kèm theo (Full Transcript)
-              </h3>
-            </div>
-
-            <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5">
               {([
-                { id: 'all', label: 'Tất cả' },
-                { id: 'warnings', label: 'Có cảnh báo' },
-                { id: 'fillers', label: 'Có từ đệm' },
-                { id: 'failed', label: 'Lỗi nhận dạng' },
+                { id: 'all', label: `Tất cả (${transcriptCounts.all})` },
+                { id: 'warnings', label: `Có cảnh báo (${transcriptCounts.warnings})` },
+                { id: 'fillers', label: `Có từ đệm (${transcriptCounts.fillers})` },
+                ...(transcriptCounts.failed > 0 ? [{ id: 'failed' as TranscriptFilter, label: `Lỗi nhận dạng (${transcriptCounts.failed})` }] : []),
               ] as Array<{ id: TranscriptFilter; label: string }>).map((f) => (
                 <button
                   key={f.id}
@@ -870,22 +1071,37 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
                     color: transcriptFilter === f.id ? '#FFFFFF' : 'var(--studio-text-secondary)',
                     borderColor: 'var(--studio-border)',
                   }}
-                  className="px-3 py-1 rounded-xl border text-xs font-semibold transition-all"
+                  className="px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all"
                 >
                   {f.label}
                 </button>
               ))}
             </div>
+
+            <div className="flex items-center gap-2">
+              <input
+                type="search"
+                value={transcriptQuery}
+                onChange={(e) => setTranscriptQuery(e.target.value)}
+                placeholder="Tìm từ khóa trong câu trả lời..."
+                style={{
+                  backgroundColor: 'var(--studio-surface-subtle)',
+                  borderColor: 'var(--studio-border)',
+                  color: 'var(--studio-text)',
+                }}
+                className="w-full md:w-64 px-3 py-1.5 rounded-xl border text-xs outline-none focus:border-[var(--studio-accent)]"
+              />
+            </div>
           </div>
 
           {filteredTranscripts.length ? (
-            <div className="space-y-3 max-h-[520px] overflow-y-auto pr-2">
+            <div className="space-y-2.5 max-h-[54vh] overflow-y-auto pr-1.5">
               {filteredTranscripts.map((item, idx) => {
                 if (item.kind === 'failed') {
                   return (
                     <div
                       key={`fail-${idx}`}
-                      className="p-4 rounded-2xl border border-amber-500/40 bg-amber-950/15 space-y-1"
+                      className="p-3.5 rounded-2xl border border-amber-500/40 bg-amber-950/15 space-y-1"
                     >
                       <div className="flex items-center justify-between text-[11px] font-['JetBrains_Mono',monospace] text-amber-400">
                         <span className="flex items-center gap-1.5 font-bold">
@@ -912,13 +1128,16 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
                 return (
                   <div
                     key={segment.segment_id || idx}
+                    ref={(el) => {
+                      if (speechIdx >= 0) transcriptItemRefs.current[speechIdx] = el;
+                    }}
                     style={{
                       backgroundColor: isSelected ? 'var(--studio-surface-hover)' : 'var(--studio-surface-subtle)',
                       borderColor: isSelected ? 'var(--studio-accent)' : hasWarning ? 'rgba(245, 158, 11, 0.55)' : 'var(--studio-border)',
                       boxShadow: isSelected ? '0 0 16px var(--studio-accent-glow)' : 'none',
                     }}
                     className={cn(
-                      "p-4 rounded-2xl border space-y-2 transition-colors",
+                      "p-3.5 rounded-2xl border space-y-1.5 transition-colors",
                       isSelected && "ring-2 ring-blue-500/50"
                     )}
                   >

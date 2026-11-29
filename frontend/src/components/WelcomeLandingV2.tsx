@@ -16,20 +16,20 @@ const features = [
   {
     icon: AudioLines,
     title: 'Phân tích Giọng nói & Nhịp độ',
-    detail: 'Mô hình STT Gipformer 1.5 tính toán WPM và nhận diện từ đệm (ừm, à) theo thời gian thực.',
+    detail: 'Nhận dạng giọng nói tiếng Việt theo thời gian thực để đo tốc độ (WPM) và phát hiện từ đệm (ừm, à).',
     tag: 'Audio AI',
   },
   {
     icon: Compass,
-    title: 'Theo dõi Hướng nhìn & Tư thế',
-    detail: 'Phân tích góc quay đầu (Yaw/Pitch) qua MediaPipe Mesh để duy trì phong thái tự tin trước camera.',
+    title: 'Ước lượng Hướng mặt & Tư thế',
+    detail: 'Ước lượng góc quay đầu (Yaw/Pitch) cục bộ trên trình duyệt để hỗ trợ duy trì tư thế tự tin trước camera.',
     tag: 'Vision AI',
   },
   {
     icon: Bot,
-    title: 'Hỏi tiếp nối thông minh',
-    detail: 'Mô hình GPT-OSS-20B đào sâu câu trả lời theo phương pháp phỏng vấn chuyên gia kỹ thuật.',
-    tag: 'LLM Coach',
+    title: 'Hỏi đào sâu thông minh',
+    detail: 'Trợ lý AI gợi ý câu hỏi nối tiếp bám sát câu trả lời thực tế của bạn theo kịch bản chuyên môn.',
+    tag: 'AI Coach',
   },
 ];
 
@@ -42,17 +42,17 @@ export const WelcomeLandingV2: React.FC<WelcomeLandingV2Props> = ({
   const reduceMotion = useReducedMotion();
 
   return (
-    <section className="min-h-[calc(100vh-120px)] px-6 py-12 flex flex-col justify-center select-none transition-colors">
-      <div className="max-w-6xl mx-auto w-full space-y-12">
+    <section className="min-h-[calc(100vh-110px)] px-6 py-6 flex flex-col justify-center select-none transition-colors">
+      <div className="max-w-6xl mx-auto w-full space-y-7">
         {/* HERO SECTION */}
-        <div className="space-y-6 max-w-3xl">
+        <div className="space-y-4 max-w-3xl">
           <div
             style={{
               backgroundColor: 'var(--studio-badge-bg)',
               color: 'var(--studio-badge-text)',
               borderColor: 'var(--studio-badge-border)',
             }}
-            className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border text-xs font-semibold font-['JetBrains_Mono',monospace]"
+            className="inline-flex items-center gap-2 px-3 py-1 rounded-full border text-xs font-semibold font-['JetBrains_Mono',monospace]"
           >
             <Sparkles size={13} style={{ color: 'var(--studio-accent)' }} />
             <span>NỀN TẢNG LUYỆN PHỎNG VẤN TRÍ TUỆ NHÂN TẠO CHUẨN HCI</span>
@@ -60,26 +60,26 @@ export const WelcomeLandingV2: React.FC<WelcomeLandingV2Props> = ({
 
           <h1
             style={{ color: 'var(--studio-text)' }}
-            className="text-4xl sm:text-6xl font-extrabold tracking-tight leading-[1.15]"
+            className="text-3xl sm:text-5xl font-extrabold tracking-tight leading-[1.15]"
           >
             Nâng tầm phong thái phỏng vấn cùng <span style={{ color: 'var(--studio-accent)' }}>AI Studio Coach</span>
           </h1>
 
           <p
             style={{ color: 'var(--studio-text-secondary)' }}
-            className="text-base sm:text-lg leading-relaxed max-w-2xl"
+            className="text-sm sm:text-base leading-relaxed max-w-2xl"
           >
-            Luyện tập phỏng vấn thực tế với phản hồi thời gian thực về nhịp độ nói, ánh mắt giao tiếp và câu hỏi đào sâu từ mô hình ngôn ngữ lớn chuyên sâu.
+            Luyện tập phỏng vấn thực tế với phản hồi về nhịp độ nói, hướng mặt trước camera và câu hỏi đào sâu từ trợ lý AI.
           </p>
 
           {/* ACTION BUTTONS */}
-          <div className="flex flex-wrap items-center gap-4 pt-2">
+          <div className="flex flex-wrap items-center gap-3 pt-1">
             <Button
               variant="default"
               size="lg"
               onClick={onContinue}
               style={{ backgroundColor: 'var(--studio-accent)' }}
-              className="h-13 px-8 text-sm font-bold text-white rounded-xl flex items-center gap-2.5 active:scale-95 transition-all shadow-xl hover:opacity-90"
+              className="h-12 px-7 text-sm font-bold text-white rounded-xl flex items-center gap-2.5 active:scale-95 transition-all shadow-xl hover:opacity-90"
             >
               <span>Bắt đầu buổi luyện tập</span>
               <ArrowRight size={17} />
@@ -95,7 +95,7 @@ export const WelcomeLandingV2: React.FC<WelcomeLandingV2Props> = ({
                   borderColor: 'var(--studio-border)',
                   color: 'var(--studio-text)',
                 }}
-                className="h-13 px-6 text-sm font-semibold rounded-xl hover:bg-[var(--studio-surface-subtle)]"
+                className="h-12 px-6 text-sm font-semibold rounded-xl hover:bg-[var(--studio-surface-subtle)]"
               >
                 <span>Xem báo cáo gần nhất</span>
               </Button>
@@ -103,8 +103,8 @@ export const WelcomeLandingV2: React.FC<WelcomeLandingV2Props> = ({
           </div>
         </div>
 
-        {/* 3 CORE PILLARS (TONAL SHIFT - ZERO NESTED CARDS) */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-4">
+        {/* 3 CORE PILLARS (COMPACT, NO FAKE INTERACTIVE LINKS) */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
           {features.map((f, i) => (
             <div
               key={i}
@@ -112,51 +112,41 @@ export const WelcomeLandingV2: React.FC<WelcomeLandingV2Props> = ({
                 backgroundColor: 'var(--studio-surface)',
                 borderColor: 'var(--studio-border)',
               }}
-              className="p-6 rounded-2xl border flex flex-col justify-between space-y-4 transition-all hover:border-[var(--studio-border-strong)] shadow-sm group"
+              className="p-4 rounded-2xl border flex flex-col justify-between space-y-2.5 transition-all hover:border-[var(--studio-border-strong)] shadow-sm"
             >
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <div
-                    style={{
-                      backgroundColor: 'var(--studio-surface-subtle)',
-                      color: 'var(--studio-accent)',
-                    }}
-                    className="p-3 rounded-xl transition-colors group-hover:scale-105"
-                  >
-                    <f.icon size={22} />
-                  </div>
-                  <span
-                    style={{
-                      backgroundColor: 'var(--studio-badge-bg)',
-                      color: 'var(--studio-badge-text)',
-                      borderColor: 'var(--studio-badge-border)',
-                    }}
-                    className="text-[10px] font-['JetBrains_Mono',monospace] px-2 py-0.5 rounded-full border"
-                  >
-                    {f.tag}
-                  </span>
+              <div className="flex items-center justify-between">
+                <div
+                  style={{
+                    backgroundColor: 'var(--studio-surface-subtle)',
+                    color: 'var(--studio-accent)',
+                  }}
+                  className="p-2.5 rounded-xl"
+                >
+                  <f.icon size={20} />
                 </div>
-                <h3
-                  style={{ color: 'var(--studio-text)' }}
-                  className="text-base font-bold"
+                <span
+                  style={{
+                    backgroundColor: 'var(--studio-badge-bg)',
+                    color: 'var(--studio-badge-text)',
+                    borderColor: 'var(--studio-badge-border)',
+                  }}
+                  className="text-[10px] font-['JetBrains_Mono',monospace] px-2 py-0.5 rounded-full border"
                 >
-                  {f.title}
-                </h3>
-                <p
-                  style={{ color: 'var(--studio-text-secondary)' }}
-                  className="text-xs leading-relaxed"
-                >
-                  {f.detail}
-                </p>
+                  {f.tag}
+                </span>
               </div>
-
-              <div
-                style={{ color: 'var(--studio-accent)' }}
-                className="text-xs font-semibold flex items-center gap-1 opacity-80 group-hover:opacity-100 transition-opacity"
+              <h3
+                style={{ color: 'var(--studio-text)' }}
+                className="text-sm font-bold"
               >
-                <span>Khám phá công nghệ</span>
-                <ArrowRight size={13} />
-              </div>
+                {f.title}
+              </h3>
+              <p
+                style={{ color: 'var(--studio-text-secondary)' }}
+                className="text-xs leading-relaxed"
+              >
+                {f.detail}
+              </p>
             </div>
           ))}
         </div>

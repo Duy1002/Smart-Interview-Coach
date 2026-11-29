@@ -118,7 +118,7 @@ Smart-Interview-Coach/
             ├── LiveSession.tsx        # Màn hình phỏng vấn trực tiếp
             ├── Dashboard.tsx          # Màn hình báo cáo tổng kết sau buổi
             ├── AudioVisualizer.tsx    # Sóng âm thanh động
-            └── CalmAlertToast.tsx     # Cảnh báo êm ái góc trên màn hình
+            └── CalmAlertToast.tsx     # Cảnh báo êm ái gó-c trên màn hình
 ```
 
 ---

@@ -185,23 +185,23 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
   const selectedSc = scenarios.find((s) => s.id === selectedScenario);
 
   return (
-    <div className="w-full flex-1 flex flex-col justify-center px-4 sm:px-8 py-8 max-w-6xl mx-auto space-y-8 animate-fade-in">
+    <div className="w-full flex-1 flex flex-col justify-center px-4 sm:px-6 py-3 max-w-6xl mx-auto space-y-3.5 animate-fade-in">
       {/* 1. STATUS BAR READINESS PILLS */}
       <div
         style={{ borderColor: 'var(--studio-border)' }}
-        className="flex flex-wrap items-center justify-between gap-4 pb-2 border-b text-xs transition-colors"
+        className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b text-xs transition-colors"
       >
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <span
             style={{ color: 'var(--studio-accent)' }}
             className="text-[11px] font-bold tracking-widest uppercase font-['JetBrains_Mono',monospace]"
           >
             TRẠNG THÁI THIẾT BỊ
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span
               className={cn(
-                'flex items-center gap-1.5 px-2.5 py-1 rounded-full font-["JetBrains_Mono",monospace] text-[11px] border',
+                'flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-["JetBrains_Mono",monospace] text-[11px] border',
                 streamReady
                   ? 'bg-emerald-950/60 text-emerald-400 border-emerald-800/50'
                   : 'bg-rose-950/60 text-rose-400 border-rose-800/50'
@@ -211,10 +211,10 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
               <span>{streamReady ? 'Camera OK' : 'Camera chờ'}</span>
             </span>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <span
                 className={cn(
-                  'flex items-center gap-1.5 px-2.5 py-1 rounded-full font-["JetBrains_Mono",monospace] text-[11px] border',
+                  'flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-["JetBrains_Mono",monospace] text-[11px] border',
                   micState === 'granted'
                     ? 'bg-emerald-950/60 text-emerald-400 border-emerald-800/50'
                     : 'bg-amber-950/60 text-amber-400 border-amber-800/50'
@@ -237,7 +237,7 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
 
             <span
               className={cn(
-                'flex items-center gap-1.5 px-2.5 py-1 rounded-full font-["JetBrains_Mono",monospace] text-[11px] border',
+                'flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-["JetBrains_Mono",monospace] text-[11px] border',
                 connectionStatus === 'connected'
                   ? 'bg-emerald-950/60 text-emerald-400 border-emerald-800/50'
                   : 'bg-rose-950/60 text-rose-400 border-rose-800/50'
@@ -263,349 +263,368 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
         )}
       </div>
 
-      {/* 2. CHỌN KỊCH BẢN DẠNG PILLS NGANG (ZERO-NESTED CONTAINERS) */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <span
-            style={{ color: 'var(--studio-text-secondary)' }}
-            className="text-xs font-bold uppercase tracking-wider font-['JetBrains_Mono',monospace]"
+      {/* 2. TWO-COLUMN COMPACT DESKTOP WORKSPACE (ZERO VERTICAL SCROLL) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+        {/* LEFT COLUMN (7 COLS): CAMERA MIRROR + BƯỚC 02 HIỆU CHUẨN */}
+        <div className="lg:col-span-7 flex flex-col gap-3">
+          {/* HERO MIRROR */}
+          <div
+            style={{
+              borderColor: 'var(--studio-border)',
+              boxShadow: '0 16px 40px rgba(0,0,0,0.25)',
+            }}
+            className="relative w-full aspect-video max-h-[340px] rounded-2xl overflow-hidden bg-black border-2 transition-all duration-300 group"
           >
-            BƯỚC 01 · CHỌN VỊ TRÍ PHỎNG VẤN
-          </span>
-          <span
-            style={{ color: 'var(--studio-accent)' }}
-            className="text-xs font-['JetBrains_Mono',monospace]"
-          >
-            {questions.length > 0 ? `${questions.length} CÂU HỎI CHUYÊN SÂU` : ''}
-          </span>
-        </div>
+            <video
+              ref={videoRef}
+              muted
+              playsInline
+              className="w-full h-full object-cover transform -scale-x-100"
+            />
 
-        {/* Horizontal Scenario Bar */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-          {scenarios.map((sc) => {
-            const isSelected = sc.id === selectedScenario;
-            return (
-              <button
-                key={sc.id}
-                type="button"
-                onClick={() => onScenarioChange(sc.id)}
-                style={{
-                  backgroundColor: isSelected ? 'var(--studio-surface-hover)' : 'var(--studio-surface)',
-                  borderColor: isSelected ? 'var(--studio-accent)' : 'var(--studio-border)',
-                }}
-                className={cn(
-                  'text-left p-3.5 rounded-2xl transition-all border flex items-center justify-between group shadow-sm',
-                  isSelected && 'ring-1 ring-[var(--studio-accent)]'
-                )}
-              >
-                <div className="flex items-center gap-3">
+            {/* Video Fallback / Error */}
+            {!streamReady && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-slate-400 bg-black">
+                <Camera size={36} className="animate-pulse text-blue-500" />
+                <span className="text-sm">{cameraError || 'Đang mở webcam studio...'}</span>
+              </div>
+            )}
+
+            {/* HUD Overlay trên Video */}
+            {streamReady && (
+              <div className="absolute inset-0 p-3.5 flex flex-col justify-between pointer-events-none">
+                {/* Top HUD */}
+                <div className="flex items-center justify-between gap-2">
                   <div
-                    style={{
-                      backgroundColor: isSelected ? 'var(--studio-accent)' : 'var(--studio-surface-subtle)',
-                      color: isSelected ? '#fff' : 'var(--studio-text-secondary)',
-                    }}
-                    className="p-2 rounded-xl transition-colors"
+                    className={cn(
+                      'flex items-center gap-2 px-3 py-1 rounded-full backdrop-blur-md border text-[11px] font-["JetBrains_Mono",monospace] font-semibold transition-all',
+                      faceDetected
+                        ? 'bg-emerald-950/80 text-emerald-300 border-emerald-800/60 shadow-lg'
+                        : 'bg-amber-950/80 text-amber-300 border-amber-800/60'
+                    )}
                   >
-                    {sc.id.includes('ai') ? <Bot size={18} /> : <Sparkles size={18} />}
+                    <Compass size={13} className={faceDetected ? 'text-emerald-400' : 'text-amber-400'} />
+                    <span>{faceDetected ? 'TƯ THẾ & HƯỚNG MẶT: SẴN SÀNG' : 'ĐƯA KHUÔN MẶT VÀO GIỮA KHUNG HÌNH'}</span>
                   </div>
-                  <div>
-                    <h3
-                      style={{ color: 'var(--studio-text)' }}
-                      className="text-sm font-bold transition-colors"
-                    >
-                      {sc.title}
-                    </h3>
-                    <span
-                      style={{ color: 'var(--studio-text-secondary)' }}
-                      className="text-[11px]"
-                    >
-                      {sc.target_role}
-                    </span>
+
+                  <div className="px-2.5 py-1 rounded-full bg-black/70 backdrop-blur-md border border-white/10 text-[11px] font-['JetBrains_Mono',monospace] text-white">
+                    <span>AI VISION</span>
                   </div>
                 </div>
 
-                {isSelected && (
-                  <div
-                    style={{ backgroundColor: 'var(--studio-accent)' }}
-                    className="h-5 w-5 rounded-full flex items-center justify-center text-white"
-                  >
-                    <Check size={12} strokeWidth={3} />
-                  </div>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+                {/* Bottom HUD */}
+                <div className="flex items-center justify-between gap-2 pointer-events-auto">
+                  <span className="text-[11px] text-white bg-black/70 backdrop-blur-md px-3 py-1 rounded-xl border border-white/10">
+                    Ngồi thẳng lưng, nhìn ngang tầm ống kính
+                  </span>
 
-      {/* 3. HERO MIRROR & RADAR HIỆU CHUẨN */}
-      <div
-        style={{
-          borderColor: 'var(--studio-border)',
-          boxShadow: '0 20px 50px rgba(0,0,0,0.25)',
-        }}
-        className="relative w-full aspect-video md:aspect-[21/9] max-h-[460px] rounded-3xl overflow-hidden bg-black border-2 transition-all duration-300 group"
-      >
-        <video
-          ref={videoRef}
-          muted
-          playsInline
-          className="w-full h-full object-cover transform -scale-x-100"
-        />
-
-        {/* Video Fallback / Error */}
-        {!streamReady && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-slate-400 bg-black">
-            <Camera size={40} className="animate-pulse text-blue-500" />
-            <span className="text-sm">{cameraError || 'Đang mở webcam studio...'}</span>
-          </div>
-        )}
-
-        {/* HUD Overlay trên Video */}
-        {streamReady && (
-          <div className="absolute inset-0 p-6 flex flex-col justify-between pointer-events-none">
-            {/* Top HUD */}
-            <div className="flex items-center justify-between">
-              <div
-                className={cn(
-                  'flex items-center gap-2 px-3.5 py-1.5 rounded-full backdrop-blur-md border text-xs font-["JetBrains_Mono",monospace] font-semibold transition-all',
-                  faceDetected
-                    ? 'bg-emerald-950/80 text-emerald-300 border-emerald-800/60 shadow-lg'
-                    : 'bg-amber-950/80 text-amber-300 border-amber-800/60'
-                )}
-              >
-                <Compass size={14} className={faceDetected ? 'text-emerald-400' : 'text-amber-400'} />
-                <span>{faceDetected ? 'TƯ THẾ & ÁNH MẮT: CHUẨN XÁC' : 'HÃY ĐƯA KHUÔN MẶT VÀO GIỮA KHUNG HÌNH'}</span>
+                  {faceDetected && (
+                    <Button
+                      variant={neutralCalibrated ? 'success' : 'default'}
+                      size="sm"
+                      onClick={calibrateNeutral}
+                      icon={<UserCheck size={14} />}
+                      style={{ backgroundColor: neutralCalibrated ? '#10B981' : 'var(--studio-accent)' }}
+                      className="shadow-xl text-white h-8 text-xs"
+                    >
+                      {neutralCalibrated ? '✓ Đã ghim mốc' : 'Lấy mốc tư thế'}
+                    </Button>
+                  )}
+                </div>
               </div>
-
-              <div className="px-3.5 py-1.5 rounded-full bg-black/70 backdrop-blur-md border border-white/10 text-xs font-['JetBrains_Mono',monospace] text-white">
-                <span>AI VISION: 30 FPS</span>
-              </div>
-            </div>
-
-            {/* Bottom HUD */}
-            <div className="flex items-center justify-between pointer-events-auto">
-              <span className="text-xs text-white bg-black/70 backdrop-blur-md px-3.5 py-1.5 rounded-xl border border-white/10">
-                Hãy ngồi thẳng lưng, mắt nhìn ngang tầm ống kính
-              </span>
-
-              {faceDetected && (
-                <Button
-                  variant={neutralCalibrated ? 'success' : 'default'}
-                  size="sm"
-                  onClick={calibrateNeutral}
-                  icon={<UserCheck size={14} />}
-                  style={{ backgroundColor: neutralCalibrated ? '#10B981' : 'var(--studio-accent)' }}
-                  className="shadow-xl text-white"
-                >
-                  {neutralCalibrated ? '✓ Đã ghi nhớ mốc tư thế' : 'Lấy mốc tư thế ngồi thẳng'}
-                </Button>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* 3.5. THIẾT LẬP TƯ THẾ NGỒI & NGƯỠNG THAM KHẢO TRƯỚC PHỎNG VẤN */}
-      <div
-        style={{
-          backgroundColor: 'var(--studio-surface)',
-          borderColor: 'var(--studio-border)',
-        }}
-        className="w-full rounded-2xl border p-4 space-y-3 transition-colors"
-      >
-        <div className="flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-bold text-blue-400 uppercase tracking-wider block font-['JetBrains_Mono',monospace]">
-              BƯỚC 02 · HIỆU CHUẨN TƯ THẾ & NGƯỠNG THAM KHẢO
-            </span>
-            <span className="text-xs text-slate-300 font-medium">
-              Chọn vị trí ngồi thực tế và mức độ nhạy trước khi bắt đầu
-            </span>
-          </div>
-          <span className="text-[11px] text-slate-400 font-['JetBrains_Mono',monospace]">
-            {neutralCalibrated ? '✓ Đã thiết lập mốc' : 'Mặc định (0°, 0°)'}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-          {/* Cột 1: Vị trí ngồi (3 vị trí) */}
-          <div className="space-y-2 p-3 rounded-xl bg-black/40 border border-white/5">
-            <span className="text-[11px] text-slate-300 font-semibold block">
-              1. Chọn vị trí ngồi của bạn:
-            </span>
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => applySittingPosition?.('center')}
-                className={`py-1.5 px-2 rounded-lg border text-center transition-all ${
-                  activeSittingPosition === 'center'
-                    ? 'bg-emerald-950/80 text-emerald-300 border-emerald-500 font-medium'
-                    : 'bg-black/50 text-slate-300 border-white/10 hover:bg-black/80'
-                }`}
-                title="Ngồi thẳng trực diện webcam (0°, 0°)"
-              >
-                1. Chính diện
-              </button>
-              <button
-                type="button"
-                onClick={() => applySittingPosition?.('angled')}
-                className={`py-1.5 px-2 rounded-lg border text-center transition-all ${
-                  activeSittingPosition === 'angled'
-                    ? 'bg-emerald-950/80 text-emerald-300 border-emerald-500 font-medium'
-                    : 'bg-black/50 text-slate-300 border-white/10 hover:bg-black/80'
-                }`}
-                title="Camera/laptop lệch một bên bàn (~18°)"
-              >
-                2. Lệch góc
-              </button>
-              <button
-                type="button"
-                onClick={() => applySittingPosition?.('low_camera')}
-                className={`py-1.5 px-2 rounded-lg border text-center transition-all ${
-                  activeSittingPosition === 'low_camera'
-                    ? 'bg-emerald-950/80 text-emerald-300 border-emerald-500 font-medium'
-                    : 'bg-black/50 text-slate-300 border-white/10 hover:bg-black/80'
-                }`}
-                title="Laptop để thấp hoặc tựa lưng ngửa nhẹ (~-12°)"
-              >
-                3. Cam thấp
-              </button>
-            </div>
-            <div className="flex items-center gap-2 pt-1">
-              <button
-                type="button"
-                onClick={calibrateNeutral}
-                disabled={!faceDetected}
-                className="text-[11px] py-1 px-3 rounded-lg bg-indigo-950/80 text-indigo-200 border border-indigo-600 hover:bg-indigo-900 transition-all disabled:opacity-50"
-              >
-                Đo góc ngồi hiện tại
-              </button>
-              {neutralCalibrated && (
-                <button
-                  type="button"
-                  onClick={resetNeutral}
-                  className="text-[11px] py-1 px-2.5 rounded-lg bg-black/40 text-slate-400 border border-white/10 hover:text-white"
-                >
-                  Đặt lại
-                </button>
-              )}
-            </div>
+            )}
           </div>
 
-          {/* Cột 2: Ngưỡng tham khảo */}
-          <div className="space-y-2 p-3 rounded-xl bg-black/40 border border-white/5">
-            <span className="text-[11px] text-slate-300 font-semibold block">
-              2. Ngưỡng cảnh báo tham khảo (Yaw {thresholds?.yawThreshold || 25}° / Pitch {thresholds?.pitchThreshold || 20}°):
-            </span>
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => setThresholdPreset?.('standard')}
-                className={`py-1.5 px-2 rounded-lg border text-center transition-all ${
-                  activePreset === 'standard'
-                    ? 'bg-blue-950/80 text-blue-300 border-blue-500 font-medium'
-                    : 'bg-black/50 text-slate-300 border-white/10 hover:bg-black/80'
-                }`}
-                title="Chuẩn: Yaw 25°, Pitch 20°, Window 6s, Kích hoạt ≥5s"
-              >
-                Tiêu chuẩn (25°)
-              </button>
-              <button
-                type="button"
-                onClick={() => setThresholdPreset?.('strict')}
-                className={`py-1.5 px-2 rounded-lg border text-center transition-all ${
-                  activePreset === 'strict'
-                    ? 'bg-blue-950/80 text-blue-300 border-blue-500 font-medium'
-                    : 'bg-black/50 text-slate-300 border-white/10 hover:bg-black/80'
-                }`}
-                title="Nghiêm ngặt: Yaw 18°, Pitch 15°, Window 6s, Kích hoạt ≥5s"
-              >
-                Khắt khe (18°)
-              </button>
-              <button
-                type="button"
-                onClick={() => setThresholdPreset?.('relaxed')}
-                className={`py-1.5 px-2 rounded-lg border text-center transition-all ${
-                  activePreset === 'relaxed'
-                    ? 'bg-blue-950/80 text-blue-300 border-blue-500 font-medium'
-                    : 'bg-black/50 text-slate-300 border-white/10 hover:bg-black/80'
-                }`}
-                title="Linh hoạt: Yaw 30°, Pitch 25°, Window 6s, Kích hoạt ≥5s"
-              >
-                Linh hoạt (30°)
-              </button>
-            </div>
-            <p className="text-[10px] text-slate-400 pt-1 leading-relaxed">
-              💡 Ước lượng hướng đầu (Head Pose) làm ngưỡng tham khảo, không coi là gaze tracking chính xác.
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* 4. CHỌN CHẾ ĐỘ PHẢN HỒI & NÚT BẮT ĐẦU FITTS'S LAW (BOTTOM CONTROLS) */}
-      <div className="space-y-2 pt-2">
-        <span
-          style={{ color: 'var(--studio-text-secondary)' }}
-          className="text-xs font-bold uppercase tracking-wider font-['JetBrains_Mono',monospace] block"
-        >
-          BƯỚC 03 · CHẾ ĐỘ PHẢN HỒI
-        </span>
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
-          {/* Chế độ phản hồi (5 cols) */}
+          {/* BƯỚC 02: HIỆU CHUẨN TƯ THẾ & NGƯỠNG THAM KHẢO */}
           <div
             style={{
               backgroundColor: 'var(--studio-surface)',
               borderColor: 'var(--studio-border)',
             }}
-            className="md:col-span-5 flex items-center gap-2 p-1.5 rounded-2xl border transition-colors"
+            className="w-full rounded-2xl border p-3.5 space-y-2.5 transition-colors flex-1"
           >
-          <button
-            type="button"
-            onClick={() => onModeChange('B')}
-            style={{
-              backgroundColor: selectedMode === 'B' ? 'var(--studio-accent)' : 'transparent',
-              color: selectedMode === 'B' ? '#fff' : 'var(--studio-text-secondary)',
-            }}
-            className="flex-1 py-2.5 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-2 shadow-sm"
-          >
-            <Zap size={14} className={selectedMode === 'B' ? 'text-amber-300' : ''} />
-            <span>Cảnh báo trực tiếp (Mode B)</span>
-          </button>
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold text-blue-400 uppercase tracking-wider font-['JetBrains_Mono',monospace]">
+                BƯỚC 02 · HIỆU CHUẨN TƯ THẾ & NGƯỠNG THAM KHẢO
+              </span>
+              <span className="text-[11px] text-slate-400 font-['JetBrains_Mono',monospace]">
+                {neutralCalibrated ? '✓ Đã thiết lập mốc' : 'Mặc định (0°, 0°)'}
+              </span>
+            </div>
 
-          <button
-            type="button"
-            onClick={() => onModeChange('A')}
-            style={{
-              backgroundColor: selectedMode === 'A' ? 'var(--studio-accent)' : 'transparent',
-              color: selectedMode === 'A' ? '#fff' : 'var(--studio-text-secondary)',
-            }}
-            className="flex-1 py-2.5 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-2 shadow-sm"
-          >
-            <Shield size={14} />
-            <span>Yên tĩnh (Mode A)</span>
-          </button>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              {/* Cột 1: Vị trí ngồi */}
+              <div className="space-y-1.5 p-2.5 rounded-xl bg-black/40 border border-white/5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] text-slate-300 font-semibold">1. Vị trí ngồi:</span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={calibrateNeutral}
+                      disabled={!faceDetected}
+                      className="text-[10px] py-0.5 px-2 rounded-md bg-indigo-950/80 text-indigo-200 border border-indigo-600 hover:bg-indigo-900 transition-all disabled:opacity-50"
+                    >
+                      Đo hiện tại
+                    </button>
+                    {neutralCalibrated && (
+                      <button
+                        type="button"
+                        onClick={resetNeutral}
+                        className="text-[10px] py-0.5 px-1.5 rounded-md bg-black/40 text-slate-400 border border-white/10 hover:text-white"
+                      >
+                        Đặt lại
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => applySittingPosition?.('center')}
+                    className={`py-1.5 px-1.5 rounded-lg border text-center text-[11px] transition-all ${
+                      activeSittingPosition === 'center'
+                        ? 'bg-emerald-950/80 text-emerald-300 border-emerald-500 font-medium'
+                        : 'bg-black/50 text-slate-300 border-white/10 hover:bg-black/80'
+                    }`}
+                    title="Ngồi thẳng trực diện webcam (0°, 0°)"
+                  >
+                    Chính diện
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applySittingPosition?.('angled')}
+                    className={`py-1.5 px-1.5 rounded-lg border text-center text-[11px] transition-all ${
+                      activeSittingPosition === 'angled'
+                        ? 'bg-emerald-950/80 text-emerald-300 border-emerald-500 font-medium'
+                        : 'bg-black/50 text-slate-300 border-white/10 hover:bg-black/80'
+                    }`}
+                    title="Camera/laptop lệch một bên bàn (~18°)"
+                  >
+                    Lệch góc
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applySittingPosition?.('low_camera')}
+                    className={`py-1.5 px-1.5 rounded-lg border text-center text-[11px] transition-all ${
+                      activeSittingPosition === 'low_camera'
+                        ? 'bg-emerald-950/80 text-emerald-300 border-emerald-500 font-medium'
+                        : 'bg-black/50 text-slate-300 border-white/10 hover:bg-black/80'
+                    }`}
+                    title="Laptop để thấp hoặc tựa lưng ngửa nhẹ (~-12°)"
+                  >
+                    Cam thấp
+                  </button>
+                </div>
+              </div>
+
+              {/* Cột 2: Ngưỡng tham khảo */}
+              <div className="space-y-1.5 p-2.5 rounded-xl bg-black/40 border border-white/5">
+                <span className="text-[11px] text-slate-300 font-semibold block">
+                  2. Ngưỡng đầu (Yaw {thresholds?.yawThreshold || 25}° / Pitch {thresholds?.pitchThreshold || 20}°):
+                </span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setThresholdPreset?.('standard')}
+                    className={`py-1.5 px-1.5 rounded-lg border text-center text-[11px] transition-all ${
+                      activePreset === 'standard'
+                        ? 'bg-blue-950/80 text-blue-300 border-blue-500 font-medium'
+                        : 'bg-black/50 text-slate-300 border-white/10 hover:bg-black/80'
+                    }`}
+                    title="Chuẩn: Yaw 25°, Pitch 20°, Window 6s, Kích hoạt ≥5s"
+                  >
+                    Chuẩn (25°)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setThresholdPreset?.('strict')}
+                    className={`py-1.5 px-1.5 rounded-lg border text-center text-[11px] transition-all ${
+                      activePreset === 'strict'
+                        ? 'bg-blue-950/80 text-blue-300 border-blue-500 font-medium'
+                        : 'bg-black/50 text-slate-300 border-white/10 hover:bg-black/80'
+                    }`}
+                    title="Nghiêm ngặt: Yaw 18°, Pitch 15°, Window 6s, Kích hoạt ≥5s"
+                  >
+                    Khắt khe (18°)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setThresholdPreset?.('relaxed')}
+                    className={`py-1.5 px-1.5 rounded-lg border text-center text-[11px] transition-all ${
+                      activePreset === 'relaxed'
+                        ? 'bg-blue-950/80 text-blue-300 border-blue-500 font-medium'
+                        : 'bg-black/50 text-slate-300 border-white/10 hover:bg-black/80'
+                    }`}
+                    title="Linh hoạt: Yaw 30°, Pitch 25°, Window 6s, Kích hoạt ≥5s"
+                  >
+                    Linh hoạt (30°)
+                  </button>
+                </div>
+              </div>
+            </div>
+            <p className="text-[10px] text-slate-400 leading-snug">
+              💡 Ước lượng hướng đầu (Head Pose) làm ngưỡng tham khảo camera-facing, không coi là eye-tracking chuyên dụng.
+            </p>
+          </div>
         </div>
 
-        {/* Nút hành động chính chuẩn Fitts's Law (7 cols - Height 56px, chạm cực tốt) */}
-        <div className="md:col-span-7">
-          <Button
-            variant="default"
-            size="lg"
-            onClick={onStart}
-            disabled={!canStart || !streamReady}
-            style={{ backgroundColor: 'var(--studio-accent)' }}
-            className="w-full h-14 text-sm font-extrabold hover:opacity-95 active:scale-[0.99] text-white rounded-2xl shadow-xl flex items-center justify-center gap-3 transition-all"
+        {/* RIGHT COLUMN (5 COLS): BƯỚC 01 KỊCH BẢN + BƯỚC 03 CHẾ ĐỘ + START CTA */}
+        <div className="lg:col-span-5 flex flex-col justify-between gap-3">
+          {/* BƯỚC 01: CHỌN VỊ TRÍ PHỎNG VẤN */}
+          <div
+            style={{
+              backgroundColor: 'var(--studio-surface)',
+              borderColor: 'var(--studio-border)',
+            }}
+            className="rounded-2xl border p-4 space-y-3 transition-colors"
           >
-            <span>VÀO PHÒNG PHỎNG VẤN NGAY</span>
-            <ArrowRight size={19} />
-          </Button>
+            <div className="flex items-center justify-between">
+              <span
+                style={{ color: 'var(--studio-text-secondary)' }}
+                className="text-[11px] font-bold uppercase tracking-wider font-['JetBrains_Mono',monospace]"
+              >
+                BƯỚC 01 · CHỌN VỊ TRÍ PHỎNG VẤN
+              </span>
+              <span
+                style={{ color: 'var(--studio-accent)' }}
+                className="text-[11px] font-['JetBrains_Mono',monospace] font-semibold"
+              >
+                {questions.length > 0 ? `${questions.length} CÂU HỎI` : ''}
+              </span>
+            </div>
 
-          {startError && (
-            <p className="text-xs text-rose-400 text-center mt-2 font-medium">{startError}</p>
-          )}
+            <div className="space-y-2.5">
+              {scenarios.map((sc) => {
+                const isSelected = sc.id === selectedScenario;
+                return (
+                  <button
+                    key={sc.id}
+                    type="button"
+                    onClick={() => onScenarioChange(sc.id)}
+                    style={{
+                      backgroundColor: isSelected ? 'var(--studio-surface-hover)' : 'var(--studio-surface-subtle)',
+                      borderColor: isSelected ? 'var(--studio-accent)' : 'var(--studio-border)',
+                    }}
+                    className={cn(
+                      'w-full text-left p-3.5 rounded-xl transition-all border flex items-center justify-between gap-3 group shadow-sm',
+                      isSelected && 'ring-1 ring-[var(--studio-accent)]'
+                    )}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        style={{
+                          backgroundColor: isSelected ? 'var(--studio-accent)' : 'var(--studio-surface)',
+                          color: isSelected ? '#fff' : 'var(--studio-text-secondary)',
+                        }}
+                        className="p-2 rounded-xl transition-colors shrink-0"
+                      >
+                        {sc.id.includes('ai') ? <Bot size={18} /> : <Sparkles size={18} />}
+                      </div>
+                      <div className="min-w-0">
+                        <h3
+                          style={{ color: 'var(--studio-text)' }}
+                          className="text-sm font-bold leading-snug"
+                        >
+                          {sc.title}
+                        </h3>
+                        <span
+                          style={{ color: 'var(--studio-text-secondary)' }}
+                          className="text-[11px] block truncate"
+                        >
+                          {sc.target_role}
+                        </span>
+                      </div>
+                    </div>
+
+                    {isSelected && (
+                      <div
+                        style={{ backgroundColor: 'var(--studio-accent)' }}
+                        className="h-5 w-5 rounded-full flex items-center justify-center text-white shrink-0"
+                      >
+                        <Check size={12} strokeWidth={3} />
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* BƯỚC 03: CHẾ ĐỘ PHẢN HỒI */}
+          <div
+            style={{
+              backgroundColor: 'var(--studio-surface)',
+              borderColor: 'var(--studio-border)',
+            }}
+            className="rounded-2xl border p-4 space-y-2.5 transition-colors"
+          >
+            <span
+              style={{ color: 'var(--studio-text-secondary)' }}
+              className="text-[11px] font-bold uppercase tracking-wider font-['JetBrains_Mono',monospace] block"
+            >
+              BƯỚC 03 · CHẾ ĐỘ PHẢN HỒI
+            </span>
+
+            <div
+              style={{
+                backgroundColor: 'var(--studio-surface-subtle)',
+                borderColor: 'var(--studio-border)',
+              }}
+              className="grid grid-cols-2 gap-1.5 p-1 rounded-xl border"
+            >
+              <button
+                type="button"
+                onClick={() => onModeChange('B')}
+                style={{
+                  backgroundColor: selectedMode === 'B' ? 'var(--studio-accent)' : 'transparent',
+                  color: selectedMode === 'B' ? '#fff' : 'var(--studio-text-secondary)',
+                }}
+                className="py-2.5 px-2 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 shadow-sm"
+              >
+                <Zap size={14} className={selectedMode === 'B' ? 'text-amber-300' : ''} />
+                <span>Cảnh báo (Mode B)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onModeChange('A')}
+                style={{
+                  backgroundColor: selectedMode === 'A' ? 'var(--studio-accent)' : 'transparent',
+                  color: selectedMode === 'A' ? '#fff' : 'var(--studio-text-secondary)',
+                }}
+                className="py-2.5 px-2 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 shadow-sm"
+              >
+                <Shield size={14} />
+                <span>Yên tĩnh (Mode A)</span>
+              </button>
+            </div>
+
+            <p style={{ color: 'var(--studio-text-secondary)' }} className="text-[11px] leading-relaxed">
+              {selectedMode === 'B'
+                ? 'Hiển thị nhắc nhở tinh tế có giới hạn tần suất (cooldown) khi nói quá nhanh, nhiều từ đệm hoặc lệch hướng đầu.'
+                : 'Tắt hoàn toàn mọi chỉ số WPM, hiệu ứng viền và cảnh báo trong lúc nói; chỉ tổng hợp báo cáo sau buổi.'}
+            </p>
+          </div>
+
+          {/* NÚT BẮT ĐẦU CHUẨN FITTS'S LAW */}
+          <div>
+            <Button
+              variant="default"
+              size="lg"
+              onClick={onStart}
+              disabled={!canStart || !streamReady}
+              style={{ backgroundColor: 'var(--studio-accent)' }}
+              className="w-full h-14 text-sm font-extrabold hover:opacity-95 active:scale-[0.99] text-white rounded-2xl shadow-xl flex items-center justify-center gap-3 transition-all"
+            >
+              <span>VÀO PHÒNG PHỎNG VẤN NGAY</span>
+              <ArrowRight size={19} />
+            </Button>
+
+            {startError && (
+              <p className="text-xs text-rose-400 text-center mt-2 font-medium">{startError}</p>
+            )}
+          </div>
         </div>
-      </div>
       </div>
     </div>
   );

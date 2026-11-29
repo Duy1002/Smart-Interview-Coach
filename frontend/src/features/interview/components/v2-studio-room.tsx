@@ -118,6 +118,12 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
   const [showSubtitle, setShowSubtitle] = useState(false);
   const [followupQuestion, setFollowupQuestion] = useState<string | null>(null);
   const [followupSource, setFollowupSource] = useState<string | null>(null);
+
+  // Clear active follow-up when advancing to a new interview question
+  useEffect(() => {
+    setFollowupQuestion(null);
+    setFollowupSource(null);
+  }, [currentIdx]);
   const [isLoadingFollowup, setIsLoadingFollowup] = useState(false);
   const [cameraError, setCameraError] = useState(false);
   const [showCalibrationPanel, setShowCalibrationPanel] = useState(false);
@@ -205,52 +211,71 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
   const triggerSec = thresholds?.deviationTriggerSeconds || 5.0;
   const isEyeDeviated = isWindowDeviated || deviationSeconds >= triggerSec;
 
-  // Track recent filler words from newest transcript segment
+  // Track recent filler words from newest transcript segment (Mode B only, single 2.5s pulse per event)
   const latestSegment = transcripts[transcripts.length - 1];
   const [recentFillerInfo, setRecentFillerInfo] = useState<{ word: string; count: number } | null>(null);
+  const lastShownFillerKeyRef = useRef<string | null>(null);
+  const fillerTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (latestSegment?.fillers && latestSegment.fillers.length > 0) {
-      setRecentFillerInfo({
-        word: latestSegment.fillers.join(', '),
-        count: latestSegment.fillers.length,
-      });
-      const timer = setTimeout(() => {
-        setRecentFillerInfo(null);
-      }, 2500);
-      return () => clearTimeout(timer);
+    if (!alertsEnabled) {
+      if (fillerTimerRef.current) {
+        window.clearTimeout(fillerTimerRef.current);
+        fillerTimerRef.current = null;
+      }
+      setRecentFillerInfo(null);
+      return;
     }
-  }, [latestSegment?.timestamp, latestSegment?.transcript]);
 
-  // Ambient Peripheral Cues (Calm Technology & Peripheral Vision Feedback)
-  const isSpeakingFast = (latestWpm !== null && latestWpm > 175) || activeAlert?.code === 'WPM_TOO_FAST';
-  const isSpeakingSlow = (latestWpm !== null && latestWpm < 90 && audioLevel > 15) || activeAlert?.code === 'WPM_TOO_SLOW';
-  const hasFillerAlert = Boolean(recentFillerInfo || activeAlert?.code === 'FILLER');
+    if (!latestSegment?.fillers || latestSegment.fillers.length === 0) return;
+
+    const fillerKey = `${latestSegment.timestamp}:${latestSegment.fillers.join(',')}`;
+    if (lastShownFillerKeyRef.current === fillerKey) return;
+    lastShownFillerKeyRef.current = fillerKey;
+
+    setRecentFillerInfo({
+      word: latestSegment.fillers.join(', '),
+      count: latestSegment.fillers.length,
+    });
+
+    if (fillerTimerRef.current) {
+      window.clearTimeout(fillerTimerRef.current);
+    }
+    fillerTimerRef.current = window.setTimeout(() => {
+      setRecentFillerInfo(null);
+      fillerTimerRef.current = null;
+    }, 2500);
+  }, [alertsEnabled, latestSegment?.timestamp, latestSegment?.fillers?.length]);
+
+  useEffect(() => {
+    return () => {
+      if (fillerTimerRef.current) {
+        window.clearTimeout(fillerTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Ambient Peripheral Cues (Calm Technology: strictly rate-limited via activeAlert in Mode B; completely off in Mode A)
+  const isSpeakingFast = alertsEnabled && ((latestWpm !== null && latestWpm > 175) || activeAlert?.code === 'WPM_TOO_FAST');
+  const isSpeakingSlow = alertsEnabled && ((latestWpm !== null && latestWpm < 90 && audioLevel > 15) || activeAlert?.code === 'WPM_TOO_SLOW');
 
   let ambientBorderColor = 'var(--studio-border)';
-  let ambientBoxShadow = '0 20px 50px rgba(0,0,0,0.3)';
+  let ambientBoxShadow = '0 16px 40px rgba(0,0,0,0.3)';
   let ambientInnerGlow = 'none';
 
-  if (isEyeDeviated || activeAlert?.category === 'vision') {
-    // Rose Glow for head deviation / posture
-    ambientBorderColor = '#f43f5e';
-    ambientBoxShadow = '0 0 35px rgba(244, 63, 94, 0.45)';
-    ambientInnerGlow = 'inset 0 0 45px rgba(244, 63, 94, 0.22)';
-  } else if (isSpeakingFast || hasFillerAlert) {
-    // Amber Glow for speaking too fast or filler words
-    ambientBorderColor = '#f59e0b';
-    ambientBoxShadow = '0 0 35px rgba(245, 158, 11, 0.45)';
-    ambientInnerGlow = 'inset 0 0 45px rgba(245, 158, 11, 0.22)';
-  } else if (isSpeakingSlow) {
-    // Sky Glow for speaking too slow
-    ambientBorderColor = '#0ea5e9';
-    ambientBoxShadow = '0 0 30px rgba(14, 165, 233, 0.4)';
-    ambientInnerGlow = 'inset 0 0 35px rgba(14, 165, 233, 0.18)';
-  } else if (audioLevel > 15 && latestWpm !== null && latestWpm >= 105 && latestWpm <= 165) {
-    // Subtle Emerald Glow when candidate is speaking well in optimal zone
-    ambientBorderColor = '#10b981';
-    ambientBoxShadow = '0 0 25px rgba(16, 185, 129, 0.35)';
-    ambientInnerGlow = 'inset 0 0 30px rgba(16, 185, 129, 0.15)';
+  // Only illuminate border when AlertEngine emits a rate-limited activeAlert in Mode B ("no news is good news")
+  if (alertsEnabled && activeAlert) {
+    if (activeAlert.category === 'vision') {
+      // Soft Rose Glow for sustained head pose deviation
+      ambientBorderColor = '#f43f5e';
+      ambientBoxShadow = '0 0 28px rgba(244, 63, 94, 0.35)';
+      ambientInnerGlow = 'inset 0 0 36px rgba(244, 63, 94, 0.18)';
+    } else {
+      // Soft Amber Glow for speech alerts (WPM fast/slow or filler burst)
+      ambientBorderColor = '#f59e0b';
+      ambientBoxShadow = '0 0 28px rgba(245, 158, 11, 0.35)';
+      ambientInnerGlow = 'inset 0 0 36px rgba(245, 158, 11, 0.18)';
+    }
   }
 
   // Followup LLM with GPT-OSS-20B (ckey.vn failover)
@@ -265,7 +290,7 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
         scenario,
       });
       setFollowupQuestion(res.followup_question);
-      setFollowupSource(res.model?.replace('models/', '') || 'GPT-OSS-20B');
+      setFollowupSource(res.model?.replace('models/', '') || res.source || 'AI');
     } catch {
       // Keep calm
     } finally {
@@ -367,7 +392,7 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
         backgroundColor: 'var(--studio-bg)',
         color: 'var(--studio-text)',
       }}
-      className="min-h-screen font-['Plus_Jakarta_Sans',sans-serif] flex flex-col justify-between select-none transition-colors duration-300"
+      className="min-h-screen lg:h-screen lg:overflow-hidden font-['Plus_Jakarta_Sans',sans-serif] flex flex-col justify-between select-none transition-colors duration-300"
     >
       <CalmAlertToast alert={alertsEnabled && !hasBlockingIssue ? activeAlert : null} />
 
@@ -377,9 +402,9 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
           backgroundColor: 'var(--studio-surface)',
           borderColor: 'var(--studio-border)',
         }}
-        className="px-6 py-3.5 flex items-center justify-between border-b backdrop-blur-md transition-colors"
+        className="px-5 py-2 flex items-center justify-between border-b backdrop-blur-md transition-colors shrink-0"
       >
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-3.5">
           <div className="flex items-center gap-2">
             <span className="relative flex h-2 w-2">
               <span className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${isConnected ? 'bg-emerald-400' : 'bg-rose-400'}`} />
@@ -401,7 +426,7 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
               borderColor: 'var(--studio-border)',
               color: 'var(--studio-text-secondary)',
             }}
-            className="font-['JetBrains_Mono',monospace] text-xs px-2.5 py-1 rounded-full border flex items-center gap-1.5"
+            className="font-['JetBrains_Mono',monospace] text-xs px-2.5 py-0.5 rounded-full border flex items-center gap-1.5"
           >
             <Clock size={12} style={{ color: 'var(--studio-accent)' }} />
             <span>{formatTime(elapsed)}</span>
@@ -409,7 +434,7 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
         </div>
 
         {/* Global Toolbar Controls */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
           <Button
             variant="ghost"
             size="sm"
@@ -418,7 +443,7 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
             style={{ color: 'var(--studio-text-secondary)' }}
             className="text-xs hover:text-[var(--studio-text)]"
           >
-            {alertsEnabled ? 'Cảnh báo Bật' : 'Cảnh báo Tắt'}
+            {alertsEnabled ? 'Cảnh báo Bật' : 'Chế độ Yên tĩnh'}
           </Button>
 
           <Button
@@ -435,165 +460,187 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
         </div>
       </header>
 
-      {/* 2. CENTER IMMERSIVE STAGE: CÂU HỎI & HERO VIDEO LỚN TRUNG TÂM */}
-      <main className="max-w-4xl mx-auto w-full flex-1 flex flex-col justify-center px-6 py-4 space-y-6">
-        {/* N17: Single Prioritized & Coalesced System Issue Banner */}
-        <SystemIssueBanner issues={activeIssues} onAction={handleIssueAction} />
+      {/* N17: Floating System Issue Overlay (Does NOT shrink or shift camera layout) */}
+      {activeIssues.length > 0 && (
+        <div className="fixed top-14 left-1/2 -translate-x-1/2 w-[calc(100%-2rem)] max-w-3xl z-40 shadow-2xl">
+          <SystemIssueBanner issues={activeIssues} onAction={handleIssueAction} />
+        </div>
+      )}
 
-        {/* CINEMA HEADLINE PROMPT */}
-        <div className="text-center space-y-2">
-          <div className="inline-flex items-center gap-2">
-            <span
-              style={{
-                backgroundColor: 'var(--studio-badge-bg)',
-                color: 'var(--studio-badge-text)',
-                borderColor: 'var(--studio-badge-border)',
-              }}
-              className="text-[11px] font-bold tracking-widest uppercase font-['JetBrains_Mono',monospace] px-3 py-1 rounded-full border"
-            >
-              CÂU HỎI {currentIdx + 1} / {questions.length} · {currentQ?.topic || 'Chuyên môn'}
-            </span>
+      {/* 2. CENTER IMMERSIVE STAGE: CÂU HỎI & HERO VIDEO LỚN TRUNG TÂM */}
+      <main className="max-w-5xl mx-auto w-full flex-1 min-h-0 flex flex-col justify-center items-center px-5 py-2.5 gap-3 overflow-y-auto">
+        {/* CINEMA HEADLINE PROMPT (Swaps in-place when AI Follow-up is active) */}
+        <div className="text-center space-y-1.5 shrink-0 w-full max-w-3xl min-h-[84px] flex flex-col justify-center">
+          <div className="inline-flex items-center justify-center gap-2 flex-wrap">
+            {followupQuestion ? (
+              <>
+                <span
+                  style={{
+                    backgroundColor: 'var(--studio-accent)',
+                    color: '#FFFFFF',
+                  }}
+                  className="text-[11px] font-bold tracking-widest uppercase font-['JetBrains_Mono',monospace] px-3 py-0.5 rounded-full inline-flex items-center gap-1.5 shadow-sm"
+                >
+                  <Bot size={12} />
+                  <span>
+                    CÂU HỎI ĐÀO SÂU · TỪ CÂU {currentIdx + 1}/{questions.length}
+                    {followupSource ? ` (${followupSource})` : ''}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFollowupQuestion(null);
+                    setFollowupSource(null);
+                  }}
+                  style={{
+                    backgroundColor: 'var(--studio-surface-subtle)',
+                    borderColor: 'var(--studio-border)',
+                    color: 'var(--studio-text-secondary)',
+                  }}
+                  className="text-[11px] font-medium px-2.5 py-0.5 rounded-full border hover:text-[var(--studio-text)] transition-colors"
+                >
+                  ← Về câu gốc
+                </button>
+              </>
+            ) : (
+              <span
+                style={{
+                  backgroundColor: 'var(--studio-badge-bg)',
+                  color: 'var(--studio-badge-text)',
+                  borderColor: 'var(--studio-badge-border)',
+                }}
+                className="text-[11px] font-bold tracking-widest uppercase font-['JetBrains_Mono',monospace] px-2.5 py-0.5 rounded-full border"
+              >
+                CÂU HỎI {currentIdx + 1} / {questions.length} · {currentQ?.topic || 'Chuyên môn'}
+              </span>
+            )}
           </div>
 
           <h2
             style={{ color: 'var(--studio-text)' }}
-            className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-relaxed max-w-3xl mx-auto"
+            className="text-lg sm:text-xl lg:text-2xl font-extrabold tracking-tight leading-snug"
           >
-            {currentQ?.text || 'Đang tải câu hỏi phỏng vấn...'}
+            {followupQuestion || currentQ?.text || 'Đang tải câu hỏi phỏng vấn...'}
           </h2>
 
-          {currentQ?.hint && (
+          {!followupQuestion && currentQ?.hint && (
             <p
               style={{ color: 'var(--studio-text-secondary)' }}
-              className="text-xs max-w-xl mx-auto"
+              className="text-xs max-w-2xl mx-auto line-clamp-1"
+              title={currentQ.hint}
             >
               💡 {currentQ.hint}
             </p>
           )}
         </div>
 
-        {/* HERO CAMERA 16:9 TRUNG TÂM VỚI AMBIENT BORDER GLOW (CALM TECH) */}
-        <div
-          style={{
-            borderColor: ambientBorderColor,
-            boxShadow: ambientBoxShadow,
-          }}
-          className="relative w-full aspect-video rounded-3xl overflow-hidden bg-black border-[3px] transition-all duration-500 group"
-        >
-          {/* Lớp phủ ánh sáng viền nội vi (Inner Peripheral Vignette) */}
+        {/* HERO CAMERA 16:9 CỐ ĐỊNH KÍCH THƯỚC ỔN ĐỊNH (ZERO LAYOUT SHIFT) */}
+        <div className="w-full flex items-center justify-center shrink-0">
           <div
             style={{
-              boxShadow: ambientInnerGlow,
+              borderColor: ambientBorderColor,
+              boxShadow: ambientBoxShadow,
             }}
-            className="pointer-events-none absolute inset-0 rounded-3xl transition-all duration-500 z-10"
-          />
-
-          <video
-            ref={videoRef}
-            muted
-            playsInline
-            className="w-full h-full object-cover transform -scale-x-100"
-          />
-
-          {/* Over-video HUD: Micro Level góc trên bên trái */}
-          <div className="absolute top-4 left-4 z-20 flex items-center gap-2 bg-black/60 backdrop-blur-md px-3.5 py-1.5 rounded-full border border-white/10 text-xs text-white">
-            <Mic size={13} className={audioLevel > 15 ? 'text-emerald-400' : 'text-slate-400'} />
-            <AudioVisualizer level={audioLevel} isRecording={isConnected} />
-          </div>
-
-          {/* Over-video HUD: Tốc độ WPM góc trên bên phải */}
-          <div
-            className={`absolute top-4 right-4 z-20 flex items-center gap-1.5 text-xs font-['JetBrains_Mono',monospace] backdrop-blur-md px-3.5 py-1.5 rounded-full border transition-all ${
-              isSpeakingFast
-                ? 'bg-amber-950/85 border-amber-500 text-amber-300'
-                : isSpeakingSlow
-                  ? 'bg-sky-950/85 border-sky-500 text-sky-300'
-                  : 'bg-black/60 border-white/10 text-white'
-            }`}
+            className="relative w-full max-w-[720px] aspect-video max-h-[52vh] rounded-2xl overflow-hidden bg-black border-[3px] transition-all duration-500 group"
           >
-            <Gauge
-              size={13}
-              className={
-                isSpeakingFast
-                  ? 'text-amber-400'
-                  : isSpeakingSlow
-                    ? 'text-sky-400'
-                    : 'text-emerald-400'
-              }
+            {/* Lớp phủ ánh sáng viền nội vi (Chỉ bật ở Mode B khi có activeAlert) */}
+            <div
+              style={{
+                boxShadow: ambientInnerGlow,
+              }}
+              className="pointer-events-none absolute inset-0 rounded-2xl transition-all duration-500 z-10"
             />
-            <span>{latestWpm !== null ? `${latestWpm} WPM · ${wpmWindowSec}s gần đây` : `— · ${wpmEmptyLabel}`}</span>
-            {isSpeakingFast && <span className="text-[10px] font-bold text-amber-400 ml-1">(Nói hơi nhanh)</span>}
-            {isSpeakingSlow && <span className="text-[10px] font-bold text-sky-300 ml-1">(Nói hơi chậm)</span>}
-          </div>
 
-          {/* Over-video HUD: Filler Word Tag (khi phát hiện từ đệm gần đây) */}
-          {recentFillerInfo && (
-            <div className="absolute top-14 right-4 z-20 animate-fade-in flex items-center gap-1.5 text-xs font-['JetBrains_Mono',monospace] bg-amber-950/90 border border-amber-500 text-amber-300 backdrop-blur-md px-3 py-1 rounded-full shadow-lg">
-              <span>⚡ Từ đệm: "{recentFillerInfo.word}"</span>
+            <video
+              ref={videoRef}
+              muted
+              playsInline
+              className="w-full h-full object-cover transform -scale-x-100"
+            />
+
+            {/* Over-video HUD: Micro Level góc trên bên trái */}
+            <div className="absolute top-3 left-3 z-20 flex items-center gap-2 bg-black/60 backdrop-blur-md px-3 py-1 rounded-full border border-white/10 text-xs text-white">
+              <Mic size={13} className={audioLevel > 15 ? 'text-emerald-400' : 'text-slate-400'} />
+              <AudioVisualizer level={audioLevel} isRecording={isConnected} />
             </div>
-          )}
 
-          {/* Over-video HUD: Ánh mắt & Trạng thái phía dưới */}
-          <div className="absolute bottom-4 left-4 right-4 z-20 flex items-center justify-between pointer-events-none">
-            <div className="flex items-center gap-2 pointer-events-auto">
-              <span
-                className={`text-xs px-3.5 py-1.5 rounded-xl backdrop-blur-md font-['JetBrains_Mono',monospace] border transition-all ${!landmarksReliable
-                  ? 'bg-amber-950/80 text-amber-300 border-amber-800'
-                  : isEyeDeviated
-                    ? 'bg-rose-950/80 text-rose-300 border-rose-800'
-                    : 'bg-black/60 text-white border-white/10'
-                  }`}
+            {/* Over-video HUD: Tốc độ WPM góc trên bên phải (Chỉ hiển thị ở Mode B - Cảnh báo) */}
+            {alertsEnabled && (
+              <div
+                className={`absolute top-3 right-3 z-20 flex items-center gap-1.5 text-xs font-['JetBrains_Mono',monospace] backdrop-blur-md px-3 py-1 rounded-full border transition-all ${
+                  isSpeakingFast
+                    ? 'bg-amber-950/85 border-amber-500 text-amber-300'
+                    : isSpeakingSlow
+                      ? 'bg-sky-950/85 border-sky-500 text-sky-300'
+                      : 'bg-black/60 border-white/10 text-white'
+                }`}
               >
-                {!landmarksReliable
-                  ? `⚠ Tạm thời không đo được${trackingStatusMessage ? `: ${trackingStatusMessage.replace(/^Tạm thời không đo được:?\s*/i, '')}` : ''}`
-                  : isEyeDeviated
-                    ? `⚠ Lệch hướng đầu (${deviationSeconds.toFixed(1)}s/${triggerSec.toFixed(0)}s)`
-                    : '✓ Hướng mặt chính diện'}
-              </span>
+                <Gauge
+                  size={13}
+                  className={
+                    isSpeakingFast
+                      ? 'text-amber-400'
+                      : isSpeakingSlow
+                        ? 'text-sky-400'
+                        : 'text-emerald-400'
+                  }
+                />
+                <span>{latestWpm !== null ? `${latestWpm} WPM · ${wpmWindowSec}s` : `— · ${wpmEmptyLabel}`}</span>
+                {isSpeakingFast && <span className="text-[10px] font-bold text-amber-400 ml-1">(Hơi nhanh)</span>}
+                {isSpeakingSlow && <span className="text-[10px] font-bold text-sky-300 ml-1">(Hơi chậm)</span>}
+              </div>
+            )}
 
-              <button
-                type="button"
-                onClick={() => setShowCalibrationPanel((prev) => !prev)}
-                disabled={!landmarksReliable}
-                className="text-xs px-3 py-1.5 rounded-xl backdrop-blur-md bg-black/60 text-slate-300 border border-white/10 hover:text-white hover:bg-black/80 transition-colors flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
-                title={landmarksReliable ? 'Mở cài đặt hiệu chuẩn & ngưỡng tham khảo' : 'Tạm thời không thể hiệu chuẩn khi mất dấu mặt'}
-              >
-                <Compass size={13} />
-                <span>{neutralCalibrated ? 'Tư thế đã ghim' : 'Hiệu chuẩn thế ngồi'}</span>
-              </button>
-            </div>
+            {/* Over-video HUD: Filler Word Tag (Chỉ hiển thị ở Mode B, tự ẩn sau 2.5s) */}
+            {alertsEnabled && recentFillerInfo && (
+              <div className="absolute top-12 right-3 z-20 animate-fade-in flex items-center gap-1.5 text-xs font-['JetBrains_Mono',monospace] bg-amber-950/90 border border-amber-500 text-amber-300 backdrop-blur-md px-3 py-1 rounded-full shadow-lg">
+                <span>⚡ Từ đệm: "{recentFillerInfo.word}"</span>
+              </div>
+            )}
 
-            {/* AI Assistant Pill in Video */}
-            <div className="pointer-events-auto flex items-center gap-2">
-              <span className="text-[11px] font-['JetBrains_Mono',monospace] bg-black/60 text-emerald-400 px-3 py-1.5 rounded-xl border border-white/10 flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                Đang lắng nghe
-              </span>
+            {/* Over-video HUD: Trạng thái phía dưới */}
+            <div className="absolute bottom-3 left-3 right-3 z-20 flex items-center justify-between pointer-events-none">
+              <div className="flex items-center gap-2 pointer-events-auto">
+                {/* Chỉ báo hướng mặt theo thời gian thực chỉ hiện ở Mode B */}
+                {alertsEnabled && (
+                  <span
+                    className={`text-xs px-3 py-1 rounded-xl backdrop-blur-md font-['JetBrains_Mono',monospace] border transition-all ${!landmarksReliable
+                      ? 'bg-amber-950/80 text-amber-300 border-amber-800'
+                      : isEyeDeviated
+                        ? 'bg-rose-950/80 text-rose-300 border-rose-800'
+                        : 'bg-black/60 text-white border-white/10'
+                      }`}
+                  >
+                    {!landmarksReliable
+                      ? `⚠ Tạm thời không đo được${trackingStatusMessage ? `: ${trackingStatusMessage.replace(/^Tạm thời không đo được:?\s*/i, '')}` : ''}`
+                      : isEyeDeviated
+                        ? `⚠ Lệch hướng đầu (${deviationSeconds.toFixed(1)}s/${triggerSec.toFixed(0)}s)`
+                        : '✓ Hướng mặt chính diện'}
+                  </span>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setShowCalibrationPanel((prev) => !prev)}
+                  disabled={!landmarksReliable}
+                  className="text-xs px-2.5 py-1 rounded-xl backdrop-blur-md bg-black/60 text-slate-300 border border-white/10 hover:text-white hover:bg-black/80 transition-colors flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                  title={landmarksReliable ? 'Mở cài đặt hiệu chuẩn & ngưỡng tham khảo' : 'Tạm thời không thể hiệu chuẩn khi mất dấu mặt'}
+                >
+                  <Compass size={13} />
+                  <span>{neutralCalibrated ? 'Tư thế đã ghim' : 'Hiệu chuẩn'}</span>
+                </button>
+              </div>
+
+              {/* Minimal Listening Pill */}
+              <div className="pointer-events-auto flex items-center gap-2">
+                <span className="text-[11px] font-['JetBrains_Mono',monospace] bg-black/60 text-emerald-400 px-2.5 py-1 rounded-xl border border-white/10 flex items-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  Đang lắng nghe
+                </span>
+              </div>
             </div>
           </div>
-        </div>
-
-        {/* THANH ĐIỀU KHIỂN NHANH VỊ TRÍ & NGƯỠNG TRONG PHÒNG THỰC HÀNH V2 */}
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs px-2 py-1">
-          <div className="flex items-center gap-1.5 text-slate-400">
-            <span className="font-medium text-slate-300">Vị trí:</span>
-            <span className="px-2 py-0.5 rounded bg-black/40 border border-white/10 text-emerald-400 font-['JetBrains_Mono',monospace]">
-              {activeSittingPosition === 'center' ? '1. Chính diện' : activeSittingPosition === 'angled' ? '2. Lệch góc' : activeSittingPosition === 'low_camera' ? '3. Cam thấp' : 'Tùy chỉnh'}
-            </span>
-            <span className="text-slate-500">·</span>
-            <span className="font-medium text-slate-300">Ngưỡng:</span>
-            <span className="px-2 py-0.5 rounded bg-black/40 border border-white/10 text-blue-400 font-['JetBrains_Mono',monospace]">
-              {activePreset === 'strict' ? 'Khắt khe (18°)' : activePreset === 'relaxed' ? 'Linh hoạt (30°)' : 'Tiêu chuẩn (25°)'}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowCalibrationPanel((prev) => !prev)}
-            className="text-[11px] text-blue-400 hover:text-blue-300 flex items-center gap-1"
-          >
-            <Compass size={12} />
-            <span>{showCalibrationPanel ? 'Ẩn cài đặt mốc' : 'Đổi vị trí / ngưỡng ⚙'}</span>
-          </button>
         </div>
 
         {/* PANEL KIỂM TRA MỐC TƯ THẾ (3 VỊ TRÍ) & NGƯỠNG THAM KHẢO */}
@@ -810,40 +857,6 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
             </div>
           </div>
         )}
-
-        {/* ADAPTIVE FOLLOWUP (OpenAI-GPT-OSS-20B) */}
-        {followupQuestion && (
-          <div
-            style={{
-              backgroundColor: 'var(--studio-surface)',
-              borderColor: 'var(--studio-accent)',
-            }}
-            className="w-full rounded-2xl border p-4 animate-fade-in space-y-2 shadow-lg"
-          >
-            <div className="flex items-center justify-between">
-              <span
-                style={{ color: 'var(--studio-accent)' }}
-                className="text-xs font-bold flex items-center gap-1.5 uppercase font-['JetBrains_Mono',monospace]"
-              >
-                <Bot size={14} /> CÂU HỎI ĐÀO SÂU TỪ CỐ VẤN AI ({followupSource})
-              </span>
-              <button
-                type="button"
-                onClick={() => setFollowupQuestion(null)}
-                style={{ color: 'var(--studio-text-muted)' }}
-                className="text-xs hover:text-[var(--studio-text)]"
-              >
-                Đóng
-              </button>
-            </div>
-            <p
-              style={{ color: 'var(--studio-text)' }}
-              className="text-sm font-semibold leading-relaxed"
-            >
-              {followupQuestion}
-            </p>
-          </div>
-        )}
       </main>
 
       {/* 4. BOTTOM FLOATING ACTION COCKPIT */}
@@ -852,7 +865,7 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
           backgroundColor: 'var(--studio-surface)',
           borderColor: 'var(--studio-border)',
         }}
-        className="w-full border-t px-8 py-4 flex flex-col sm:flex-row items-center justify-between gap-4 transition-colors"
+        className="w-full border-t px-6 py-2.5 flex flex-col sm:flex-row items-center justify-between gap-3 transition-colors shrink-0"
       >
         <div className="flex items-center gap-3 text-xs">
           <span
