@@ -9,7 +9,6 @@ import {
   Info,
   MessageSquare,
   ShieldAlert,
-  Sparkles,
   Trash2,
   Zap,
 } from 'lucide-react';
@@ -22,10 +21,10 @@ import {
   Tooltip,
   CartesianGrid,
   ReferenceArea,
+  ReferenceLine,
 } from 'recharts';
 import { SessionSummary, SpeechSegment, SttFailedSegment, TimelineEvent } from '../../../types';
 import { Button } from '../../../components/ui/button';
-import { useStudioTheme } from '../../../context/ThemeContext';
 import { cn } from '../../../utils/cn';
 
 interface V2ExecutiveReportProps {
@@ -85,7 +84,6 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
   onHome,
   onClearData,
 }) => {
-  const { theme } = useStudioTheme();
   const [activeTab, setActiveTab] = useState<ReportTab>('overview');
   const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>('all');
   const [transcriptFilter, setTranscriptFilter] = useState<TranscriptFilter>('all');
@@ -127,9 +125,10 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
     () =>
       summary.transcripts.map((segment) => {
         const startSec = segment.speech_start_sec ?? segment.timestamp;
+        const segWpm = segment.wpm > 0 ? segment.wpm : (segment.segment_wpm ?? 0);
         return {
           time: formatSec(startSec),
-          wpm: segment.wpm,
+          wpm: segWpm,
           transcript: segment.transcript,
         };
       }),
@@ -236,21 +235,15 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
     });
   }, [combinedTranscripts, transcriptFilter, transcriptQuery]);
 
-  const getChartColors = () => {
-    switch (theme) {
-      case 'nordic':
-        return { line: '#0284C7', grid: '#E2E8F0', text: '#475569', area: '#0284C7', tooltipBg: '#FFFFFF', tooltipBorder: '#CBD5E1', tooltipText: '#0F172A' };
-      case 'warm-editorial':
-        return { line: '#D4AF37', grid: '#3D3228', text: '#BDB0A4', area: '#D4AF37', tooltipBg: '#1E1914', tooltipBorder: '#4F3F32', tooltipText: '#F7F3EE' };
-      case 'tokyo-cyber':
-        return { line: '#10B981', grid: 'rgba(16, 185, 129, 0.2)', text: '#86EFAC', area: '#10B981', tooltipBg: '#070E14', tooltipBorder: 'rgba(16, 185, 129, 0.4)', tooltipText: '#ECFDF5' };
-      case 'obsidian':
-      default:
-        return { line: '#3B82F6', grid: '#1E293B', text: '#64748B', area: '#2563EB', tooltipBg: '#0E1422', tooltipBorder: '#1E293B', tooltipText: '#E2E8F0' };
-    }
+  const chartTheme = {
+    line: '#3B82F6',
+    grid: '#1F2937',
+    text: '#94A3B8',
+    area: '#2563EB',
+    tooltipBg: '#111827',
+    tooltipBorder: '#334155',
+    tooltipText: '#F1F5F9',
   };
-
-  const chartTheme = getChartColors();
 
   const tabs: Array<{ id: ReportTab; label: string; count?: number }> = [
     { id: 'overview', label: 'Tổng quan' },
@@ -609,8 +602,7 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
               }}
               className="px-4 py-2.5 rounded-2xl border flex flex-wrap items-center justify-between gap-3 text-xs"
             >
-              <span style={{ color: 'var(--studio-text-secondary)' }} className="font-semibold flex items-center gap-1.5">
-                <Sparkles size={13} style={{ color: 'var(--studio-accent)' }} />
+              <span style={{ color: 'var(--studio-text-secondary)' }} className="font-semibold">
                 So với phiên trước:
               </span>
               <div className="flex flex-wrap items-center gap-4 font-['JetBrains_Mono',monospace] text-[11px]">
@@ -733,12 +725,9 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
               style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
               className="lg:col-span-7 p-4 rounded-2xl border space-y-2.5"
             >
-              <div className="flex items-center gap-2">
-                <Sparkles size={16} className="text-amber-500" />
-                <h3 style={{ color: 'var(--studio-text)' }} className="text-sm font-bold">
-                  Gợi ý cải thiện phong thái trình bày
-                </h3>
-              </div>
+              <h3 style={{ color: 'var(--studio-text)' }} className="text-sm font-semibold">
+                Nhận xét & hướng điều chỉnh
+              </h3>
 
               {summary.recommendations.length ? (
                 <ul className="space-y-2 text-xs">
@@ -817,15 +806,15 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
             >
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 style={{ color: 'var(--studio-text)' }} className="text-sm font-bold">
-                    Biểu đồ nhịp độ phát biểu theo thời gian thực
+                  <h3 style={{ color: 'var(--studio-text)' }} className="text-sm font-semibold">
+                    Nhịp độ nói theo thời gian
                   </h3>
                   <p style={{ color: 'var(--studio-text-secondary)' }} className="text-xs">
-                    Nhấp vào một điểm trên đường biểu đồ để cuộn tới và xem lời nói tương ứng
+                    Nhấp vào một điểm trên biểu đồ để xem đoạn phát biểu tương ứng
                   </p>
                 </div>
-                <span style={{ color: 'var(--studio-accent)' }} className="text-[11px] font-['JetBrains_Mono',monospace] font-bold">
-                  WPM TRACKER
+                <span style={{ color: 'var(--studio-text-muted)' }} className="text-xs">
+                  Chuẩn: {summary.target_wpm_range[0]}–{summary.target_wpm_range[1]} WPM
                 </span>
               </div>
 
@@ -844,7 +833,7 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
                     >
                       <CartesianGrid strokeDasharray="3 3" stroke={chartTheme.grid} />
                       <XAxis dataKey="time" stroke={chartTheme.text} fontSize={11} />
-                      <YAxis stroke={chartTheme.text} fontSize={11} domain={[60, 240]} />
+                      <YAxis stroke={chartTheme.text} fontSize={11} domain={[0, 240]} />
                       <Tooltip
                         contentStyle={{
                           background: chartTheme.tooltipBg,
@@ -860,6 +849,20 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
                         fill={chartTheme.area}
                         fillOpacity={0.08}
                       />
+                      {hasSpeech && summary.average_wpm !== null && (
+                        <ReferenceLine
+                          y={summary.average_wpm}
+                          stroke={chartTheme.line}
+                          strokeDasharray="4 4"
+                          strokeOpacity={0.65}
+                          label={{
+                            value: `TB: ${summary.average_wpm} WPM`,
+                            position: 'insideTopRight',
+                            fill: chartTheme.text,
+                            fontSize: 11,
+                          }}
+                        />
+                      )}
                       <Line
                         type="monotone"
                         dataKey="wpm"

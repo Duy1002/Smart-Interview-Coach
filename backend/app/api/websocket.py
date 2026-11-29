@@ -180,10 +180,12 @@ async def interview_websocket_endpoint(websocket: WebSocket):
                 elif not voiced and not vad_accumulator.is_speaking:
                     voiced_spans.clear()
                 elif voiced and vad_accumulator.is_speaking and end - last_partial_at >= 1.0:
-                    duration = vad_accumulator.voiced_samples / 16000
-                    if duration >= settings.silero_min_speech_sec:
+                    voiced_dur = vad_accumulator.voiced_samples / 16000
+                    if voiced_dur >= settings.silero_min_speech_sec:
+                        start_b = vad_accumulator.first_voice_offset or 0
+                        span_dur = max(voiced_dur, (vad_accumulator.last_voice_end - start_b) / 32000)
                         pcm = bytes(vad_accumulator.buffer)
-                        enqueue(pcm16_to_wav(pcm, 16000), duration, False, len(pcm))
+                        enqueue(pcm16_to_wav(pcm, 16000), span_dur, False, len(pcm))
                         last_partial_at = end
 
             # Handle Text: JSON control & vision events
@@ -245,6 +247,10 @@ async def interview_websocket_endpoint(websocket: WebSocket):
                         )
                         if alert:
                             await send_event("realtime_alert", alert)
+
+                elif msg_type == "ai_turn":
+                    if session and session.is_active:
+                        session.set_ai_turn(bool(data.get("active", payload.get("active", False))))
 
                 elif msg_type == "audio_chunk":
                     if pending_audio is not None:

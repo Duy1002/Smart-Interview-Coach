@@ -17,6 +17,7 @@ import {
   Sparkles,
   Square,
   Volume2,
+  VolumeX,
   Wifi,
   WifiOff,
   Zap,
@@ -24,7 +25,13 @@ import {
 import { IssueActionKey, Question, RealtimeAlert, SessionMode, SpeechSegment, SystemIssue } from '../../../types';
 import { ConnectionStatus } from '../../../hooks/useInterviewSession';
 import { useRecentWpm } from '../../../hooks/useRecentWpm';
-import { generateFollowup } from '../../../services/api';
+import {
+  ensureSpeechUrl,
+  fetchSpeechStream,
+  generateFollowup,
+  getCachedSpeechUrl,
+  prefetchSpeech,
+} from '../../../services/api';
 import { CalmAlertToast } from '../../../components/CalmAlertToast';
 import { SystemIssueBanner } from '../../../components/SystemIssueBanner';
 import { AudioVisualizer } from '../../../components/AudioVisualizer';
@@ -72,6 +79,7 @@ interface V2StudioRoomProps {
   setThresholdPreset?: (preset: 'standard' | 'strict' | 'relaxed') => void;
   thresholds?: { yawThreshold: number; pitchThreshold: number; windowSeconds: number; deviationTriggerSeconds: number };
   isWindowDeviated?: boolean;
+  onAiSpeakingChange?: (speaking: boolean) => void;
 }
 
 export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
@@ -109,6 +117,7 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
     setThresholdPreset,
     thresholds,
     isWindowDeviated,
+    onAiSpeakingChange,
   } = props;
 
   const { theme } = useStudioTheme();
@@ -118,12 +127,232 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
   const [showSubtitle, setShowSubtitle] = useState(false);
   const [followupQuestion, setFollowupQuestion] = useState<string | null>(null);
   const [followupSource, setFollowupSource] = useState<string | null>(null);
+  const [ttsEnabled, setTtsEnabled] = useState(true);
+  const [isAiSpeaking, setIsAiSpeaking] = useState(false);
+  const [isTtsLoading, setIsTtsLoading] = useState(false);
+  const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
+  const ttsAudioCtxRef = useRef<AudioContext | null>(null);
+  const ttsAbortRef = useRef<AbortController | null>(null);
+  const ttsResumeTimerRef = useRef<number | null>(null);
 
-  // Clear active follow-up when advancing to a new interview question
+  const stopSpeaking = (immediateUnmute = true) => {
+    if (ttsAbortRef.current) {
+      ttsAbortRef.current.abort();
+      ttsAbortRef.current = null;
+    }
+    if (ttsResumeTimerRef.current) {
+      window.clearTimeout(ttsResumeTimerRef.current);
+      ttsResumeTimerRef.current = null;
+    }
+    if (ttsAudioRef.current) {
+      ttsAudioRef.current.onended = null;
+      ttsAudioRef.current.onerror = null;
+      ttsAudioRef.current.pause();
+      ttsAudioRef.current.currentTime = 0;
+      ttsAudioRef.current = null;
+    }
+    if (ttsAudioCtxRef.current) {
+      ttsAudioCtxRef.current.close().catch(() => {});
+      ttsAudioCtxRef.current = null;
+    }
+    setIsTtsLoading(false);
+    setIsAiSpeaking(false);
+    if (immediateUnmute) {
+      onAiSpeakingChange?.(false);
+    }
+  };
+
+  const finishPlaybackWithEchoGuard = () => {
+    setIsTtsLoading(false);
+    setIsAiSpeaking(false);
+    // Short 250ms echo-tail guard before re-opening mic stream to STT
+    ttsResumeTimerRef.current = window.setTimeout(() => {
+      onAiSpeakingChange?.(false);
+      ttsResumeTimerRef.current = null;
+    }, 250);
+  };
+
+  const speakText = async (text: string, preferFullWav = false) => {
+    const clean = text.trim();
+    if (!clean) return;
+    stopSpeaking(false);
+
+    const controller = new AbortController();
+    ttsAbortRef.current = controller;
+    setIsTtsLoading(true);
+    setIsAiSpeaking(true);
+    onAiSpeakingChange?.(true);
+
+    try {
+      // 1. Native <audio> path (0% mid-sentence stutter): used for cached items & all static scenario questions
+      const cachedUrl = getCachedSpeechUrl(clean);
+      if (cachedUrl || preferFullWav) {
+        const url = cachedUrl || (await ensureSpeechUrl(clean, controller.signal));
+        if (controller.signal.aborted || !url) return;
+        const audio = new Audio(url);
+        ttsAudioRef.current = audio;
+        audio.onended = finishPlaybackWithEchoGuard;
+        audio.onerror = finishPlaybackWithEchoGuard;
+        setIsTtsLoading(false);
+        await audio.play();
+        return;
+      }
+
+      // 2. Streaming path for dynamic AI follow-ups: 1.35s jitter pre-buffer + micro-fade prevents CPU underruns
+      const { response, sampleRate } = await fetchSpeechStream(clean, controller.signal);
+      if (controller.signal.aborted || !response.body) return;
+
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AudioCtx({ sampleRate });
+      ttsAudioCtxRef.current = ctx;
+      if (ctx.state === 'suspended') {
+        await ctx.resume();
+      }
+
+      const compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.setValueAtTime(-18, ctx.currentTime);
+      compressor.knee.setValueAtTime(12, ctx.currentTime);
+      compressor.ratio.setValueAtTime(3, ctx.currentTime);
+      compressor.attack.setValueAtTime(0.005, ctx.currentTime);
+      compressor.release.setValueAtTime(0.15, ctx.currentTime);
+      compressor.connect(ctx.destination);
+
+      const reader = response.body.getReader();
+      let leftover = new Uint8Array(0);
+      const prebufferQueue: Float32Array[] = [];
+      let prebufferSamples = 0;
+      const PREBUFFER_TARGET_SAMPLES = Math.floor(sampleRate * 1.35); // 1.35s buffer absorbs CPU spikes across 4-5s sentences
+      let playbackStarted = false;
+      let nextStartTime = 0;
+
+      const scheduleChunk = (samples: Float32Array) => {
+        if (samples.length === 0) return;
+        const now = ctx.currentTime;
+        const isResync = nextStartTime < now + 0.005;
+        if (isResync && samples.length > 256) {
+          // 5ms soft fade-in on resync so any rare CPU hiccup never clicks
+          const fadeLen = Math.min(240, Math.floor(samples.length / 4));
+          for (let i = 0; i < fadeLen; i++) {
+            samples[i] *= i / fadeLen;
+          }
+        }
+        const audioBuffer = ctx.createBuffer(1, samples.length, sampleRate);
+        audioBuffer.getChannelData(0).set(samples);
+
+        const src = ctx.createBufferSource();
+        src.buffer = audioBuffer;
+        src.connect(compressor);
+
+        const startAt = isResync ? now + 0.04 : nextStartTime;
+        src.start(startAt);
+        nextStartTime = startAt + audioBuffer.duration;
+      };
+
+      const flushPrebuffer = () => {
+        if (playbackStarted || prebufferQueue.length === 0) return;
+        playbackStarted = true;
+        setIsTtsLoading(false);
+        nextStartTime = ctx.currentTime + 0.06;
+        for (const buf of prebufferQueue) {
+          scheduleChunk(buf);
+        }
+        prebufferQueue.length = 0;
+        prebufferSamples = 0;
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (controller.signal.aborted) return;
+        if (done) break;
+        if (!value || value.length === 0) continue;
+
+        const combined = new Uint8Array(leftover.length + value.length);
+        combined.set(leftover, 0);
+        combined.set(value, leftover.length);
+
+        const usableBytes = combined.length - (combined.length % 2);
+        leftover = combined.slice(usableBytes);
+        if (usableBytes === 0) continue;
+
+        const sampleCount = usableBytes / 2;
+        const int16 = new Int16Array(combined.buffer, combined.byteOffset, sampleCount);
+        const floatChunk = new Float32Array(sampleCount);
+        for (let i = 0; i < sampleCount; i++) {
+          floatChunk[i] = int16[i] / 32768;
+        }
+
+        if (!playbackStarted) {
+          prebufferQueue.push(floatChunk);
+          prebufferSamples += sampleCount;
+          if (prebufferSamples >= PREBUFFER_TARGET_SAMPLES) {
+            flushPrebuffer();
+          }
+        } else {
+          scheduleChunk(floatChunk);
+        }
+      }
+
+      // Flush any short utterance smaller than 500ms
+      flushPrebuffer();
+
+      const remainingMs = Math.max(0, (nextStartTime - ctx.currentTime) * 1000);
+      ttsResumeTimerRef.current = window.setTimeout(() => {
+        if (ttsAudioCtxRef.current === ctx) {
+          ctx.close().catch(() => {});
+          ttsAudioCtxRef.current = null;
+        }
+        finishPlaybackWithEchoGuard();
+      }, remainingMs);
+    } catch {
+      if (!controller.signal.aborted) {
+        setIsTtsLoading(false);
+        setIsAiSpeaking(false);
+        onAiSpeakingChange?.(false);
+      }
+    }
+  };
+
+  // Cleanup active TTS playback on unmount
+  useEffect(() => {
+    return () => {
+      stopSpeaking(true);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Pre-fetch next question audio in background while candidate is answering current question
+  useEffect(() => {
+    if (!ttsEnabled || isAiSpeaking) return;
+    const nextText = questions[currentIdx + 1]?.text;
+    if (nextText) {
+      void prefetchSpeech(nextText);
+    }
+  }, [currentIdx, questions, ttsEnabled, isAiSpeaking]);
+
+  // Clear active follow-up & mark a new answer turn when advancing to a new interview question
   useEffect(() => {
     setFollowupQuestion(null);
     setFollowupSource(null);
+    if (!ttsEnabled) {
+      onAiSpeakingChange?.(true);
+      onAiSpeakingChange?.(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentIdx]);
+
+  // Auto-speak active question (full WAV from disk cache, 0% stutter) or dynamic follow-up (buffered stream)
+  const activeSpokenText = followupQuestion || questions[currentIdx]?.text || '';
+  const isStaticQuestion = !followupQuestion;
+  useEffect(() => {
+    if (!ttsEnabled) {
+      stopSpeaking(true);
+      return;
+    }
+    if (activeSpokenText) {
+      void speakText(activeSpokenText, isStaticQuestion);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSpokenText, isStaticQuestion, ttsEnabled]);
   const [isLoadingFollowup, setIsLoadingFollowup] = useState(false);
   const [cameraError, setCameraError] = useState(false);
   const [showCalibrationPanel, setShowCalibrationPanel] = useState(false);
@@ -136,9 +365,10 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
     return () => clearInterval(t);
   }, []);
 
-  // N17: Monitor microphone silence or hardware mute (audioLevel <= 1 continuously)
+  // N17: Monitor microphone silence or hardware mute (paused while AI is thinking or speaking)
+  const isMicPaused = isAiSpeaking || isLoadingFollowup;
   useEffect(() => {
-    if (!isConnected) {
+    if (!isConnected || isMicPaused) {
       setMicSilentSeconds(0);
       return;
     }
@@ -151,7 +381,7 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
       setMicSilentSeconds((s) => s + 1);
     }, 1000);
     return () => clearInterval(t);
-  }, [audioLevel, isConnected]);
+  }, [audioLevel, isConnected, isMicPaused]);
 
   // Keyboard shortcut: Spacebar to finish current question & next
   useEffect(() => {
@@ -278,10 +508,13 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
     }
   }
 
-  // Followup LLM with GPT-OSS-20B (ckey.vn failover)
+  // Followup LLM: immediately lock mic while waiting for AI so silence/chatter doesn't pollute WPM/transcript
   const handleFollowup = async () => {
-    if (!currentQ) return;
+    if (!currentQ || isLoadingFollowup) return;
+    stopSpeaking(false);
     setIsLoadingFollowup(true);
+    onAiSpeakingChange?.(true);
+    let handedOffToTts = false;
     try {
       const fullAnswer = transcripts.map((t) => t.transcript).join(' ');
       const res = await generateFollowup({
@@ -289,12 +522,18 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
         candidate_answer: fullAnswer,
         scenario,
       });
-      setFollowupQuestion(res.followup_question);
-      setFollowupSource(res.model?.replace('models/', '') || res.source || 'AI');
+      if (res.followup_question) {
+        handedOffToTts = ttsEnabled;
+        setFollowupQuestion(res.followup_question);
+        setFollowupSource(res.model?.replace('models/', '') || res.source || 'AI');
+      }
     } catch {
       // Keep calm
     } finally {
       setIsLoadingFollowup(false);
+      if (!handedOffToTts) {
+        onAiSpeakingChange?.(false);
+      }
     }
   };
 
@@ -396,25 +635,22 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
     >
       <CalmAlertToast alert={alertsEnabled && !hasBlockingIssue ? activeAlert : null} />
 
-      {/* 1. TOP COCKPIT BAR */}
+      {/* 1. TOP BAR */}
       <header
         style={{
           backgroundColor: 'var(--studio-surface)',
           borderColor: 'var(--studio-border)',
         }}
-        className="px-5 py-2 flex items-center justify-between border-b backdrop-blur-md transition-colors shrink-0"
+        className="px-5 py-2 flex items-center justify-between border-b shrink-0"
       >
-        <div className="flex items-center gap-3.5">
+        <div className="flex items-center gap-3">
           <div className="flex items-center gap-2">
-            <span className="relative flex h-2 w-2">
-              <span className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${isConnected ? 'bg-emerald-400' : 'bg-rose-400'}`} />
-              <span className={`relative inline-flex rounded-full h-2 w-2 ${isConnected ? 'bg-emerald-500' : 'bg-rose-500'}`} />
-            </span>
+            <span className={`inline-flex rounded-full h-2 w-2 ${isConnected ? 'bg-emerald-500' : 'bg-rose-500'}`} />
             <span
               style={{ color: 'var(--studio-text)' }}
-              className="text-xs font-bold tracking-wider font-['JetBrains_Mono',monospace]"
+              className="text-xs font-semibold"
             >
-              {isConnected ? 'LIVE COCKPIT' : 'OFFLINE'}
+              {isConnected ? 'Phiên phỏng vấn' : 'Mất kết nối'}
             </span>
           </div>
 
@@ -426,15 +662,31 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
               borderColor: 'var(--studio-border)',
               color: 'var(--studio-text-secondary)',
             }}
-            className="font-['JetBrains_Mono',monospace] text-xs px-2.5 py-0.5 rounded-full border flex items-center gap-1.5"
+            className="font-['JetBrains_Mono',monospace] tabular-nums text-xs px-2.5 py-0.5 rounded-md border flex items-center gap-1.5"
           >
-            <Clock size={12} style={{ color: 'var(--studio-accent)' }} />
+            <Clock size={12} style={{ color: 'var(--studio-text-muted)' }} />
             <span>{formatTime(elapsed)}</span>
           </span>
         </div>
 
         {/* Global Toolbar Controls */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              const next = !ttsEnabled;
+              setTtsEnabled(next);
+              if (!next) stopSpeaking(true);
+            }}
+            icon={ttsEnabled ? <Volume2 size={13} className="text-sky-400" /> : <VolumeX size={13} />}
+            style={{ color: 'var(--studio-text-secondary)' }}
+            className="text-xs hover:text-[var(--studio-text)]"
+            title="Bật hoặc tắt giọng AI tự động đọc câu hỏi"
+          >
+            {ttsEnabled ? 'Đọc câu hỏi' : 'Tắt giọng AI'}
+          </Button>
+
           <Button
             variant="ghost"
             size="sm"
@@ -479,11 +731,11 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
                     backgroundColor: 'var(--studio-accent)',
                     color: '#FFFFFF',
                   }}
-                  className="text-[11px] font-bold tracking-widest uppercase font-['JetBrains_Mono',monospace] px-3 py-0.5 rounded-full inline-flex items-center gap-1.5 shadow-sm"
+                  className="text-xs font-medium px-2.5 py-0.5 rounded-md inline-flex items-center gap-1.5"
                 >
                   <Bot size={12} />
                   <span>
-                    CÂU HỎI ĐÀO SÂU · TỪ CÂU {currentIdx + 1}/{questions.length}
+                    Câu hỏi đào sâu · Câu {currentIdx + 1}/{questions.length}
                     {followupSource ? ` (${followupSource})` : ''}
                   </span>
                 </span>
@@ -498,7 +750,7 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
                     borderColor: 'var(--studio-border)',
                     color: 'var(--studio-text-secondary)',
                   }}
-                  className="text-[11px] font-medium px-2.5 py-0.5 rounded-full border hover:text-[var(--studio-text)] transition-colors"
+                  className="text-xs font-medium px-2.5 py-0.5 rounded-md border hover:text-[var(--studio-text)] transition-colors"
                 >
                   ← Về câu gốc
                 </button>
@@ -510,39 +762,69 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
                   color: 'var(--studio-badge-text)',
                   borderColor: 'var(--studio-badge-border)',
                 }}
-                className="text-[11px] font-bold tracking-widest uppercase font-['JetBrains_Mono',monospace] px-2.5 py-0.5 rounded-full border"
+                className="text-xs font-medium px-2.5 py-0.5 rounded-md border"
               >
-                CÂU HỎI {currentIdx + 1} / {questions.length} · {currentQ?.topic || 'Chuyên môn'}
+                Câu {currentIdx + 1} / {questions.length} · {currentQ?.topic || 'Chuyên môn'}
               </span>
+            )}
+
+            {/* TTS Playback Control */}
+            {isAiSpeaking ? (
+              <button
+                type="button"
+                onClick={() => stopSpeaking(true)}
+                className="text-xs font-medium px-2.5 py-0.5 rounded-md border border-sky-500/40 bg-sky-950/60 text-sky-300 hover:bg-sky-900/70 transition-colors inline-flex items-center gap-1.5"
+                title="Ngắt giọng AI và mở micro ngay để trả lời"
+              >
+                <Volume2 size={12} />
+                <span>{isTtsLoading ? 'Đang tải giọng...' : 'Bỏ qua & Trả lời ngay'}</span>
+              </button>
+            ) : (
+              activeSpokenText && (
+                <button
+                  type="button"
+                  onClick={() => void speakText(activeSpokenText, isStaticQuestion)}
+                  style={{
+                    backgroundColor: 'var(--studio-surface-subtle)',
+                    borderColor: 'var(--studio-border)',
+                    color: 'var(--studio-text-secondary)',
+                  }}
+                  className="text-xs font-medium px-2.5 py-0.5 rounded-md border hover:text-[var(--studio-text)] transition-colors inline-flex items-center gap-1"
+                  title="Nghe lại câu hỏi hiện tại"
+                >
+                  <Volume2 size={12} />
+                  <span>Nghe lại</span>
+                </button>
+              )
             )}
           </div>
 
           <h2
             style={{ color: 'var(--studio-text)' }}
-            className="text-lg sm:text-xl lg:text-2xl font-extrabold tracking-tight leading-snug"
+            className="text-lg sm:text-xl lg:text-2xl font-bold tracking-tight leading-snug"
           >
             {followupQuestion || currentQ?.text || 'Đang tải câu hỏi phỏng vấn...'}
           </h2>
 
           {!followupQuestion && currentQ?.hint && (
             <p
-              style={{ color: 'var(--studio-text-secondary)' }}
+              style={{ color: 'var(--studio-text-muted)' }}
               className="text-xs max-w-2xl mx-auto line-clamp-1"
               title={currentQ.hint}
             >
-              💡 {currentQ.hint}
+              Gợi ý: {currentQ.hint}
             </p>
           )}
         </div>
 
-        {/* HERO CAMERA 16:9 CỐ ĐỊNH KÍCH THƯỚC ỔN ĐỊNH (ZERO LAYOUT SHIFT) */}
+        {/* HERO CAMERA 16:9 */}
         <div className="w-full flex items-center justify-center shrink-0">
           <div
             style={{
               borderColor: ambientBorderColor,
               boxShadow: ambientBoxShadow,
             }}
-            className="relative w-full max-w-[720px] aspect-video max-h-[52vh] rounded-2xl overflow-hidden bg-black border-[3px] transition-all duration-500 group"
+            className="relative w-full max-w-[720px] aspect-video max-h-[52vh] rounded-xl overflow-hidden bg-black border-2 transition-all duration-500 group"
           >
             {/* Lớp phủ ánh sáng viền nội vi (Chỉ bật ở Mode B khi có activeAlert) */}
             <div
@@ -632,12 +914,24 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
                 </button>
               </div>
 
-              {/* Minimal Listening Pill */}
+              {/* Minimal Listening / Mic-Gate Status Pill */}
               <div className="pointer-events-auto flex items-center gap-2">
-                <span className="text-[11px] font-['JetBrains_Mono',monospace] bg-black/60 text-emerald-400 px-2.5 py-1 rounded-xl border border-white/10 flex items-center gap-1.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                  Đang lắng nghe
-                </span>
+                {isLoadingFollowup ? (
+                  <span className="text-[11px] font-['JetBrains_Mono',monospace] bg-indigo-950/85 text-indigo-300 px-2.5 py-1 rounded-xl border border-indigo-500/40 flex items-center gap-1.5">
+                    <RefreshCw size={12} className="animate-spin" />
+                    AI đang nghĩ câu hỏi · Tạm ngắt mic
+                  </span>
+                ) : isAiSpeaking ? (
+                  <span className="text-[11px] font-['JetBrains_Mono',monospace] bg-sky-950/85 text-sky-300 px-2.5 py-1 rounded-xl border border-sky-500/40 flex items-center gap-1.5">
+                    <Volume2 size={12} className="animate-pulse" />
+                    AI đang hỏi · Tạm ngắt mic
+                  </span>
+                ) : (
+                  <span className="text-[11px] font-['JetBrains_Mono',monospace] bg-black/60 text-emerald-400 px-2.5 py-1 rounded-xl border border-white/10 flex items-center gap-1.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    Đang lắng nghe
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -771,31 +1065,25 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
           </div>
         )}
 
-        {/* 3. DYNAMIC SUBTITLE STREAM (Không lồng thẻ - Stream chữ hiển thị dưới dạng phụ đề điện ảnh) */}
+        {/* 3. SUBTITLE STREAM (Aligned to camera width) */}
         {!showSubtitle ? (
           <div
             style={{
               backgroundColor: 'var(--studio-surface)',
               borderColor: 'var(--studio-border)',
             }}
-            className="w-full rounded-2xl border px-4 py-2.5 flex items-center justify-between text-xs transition-colors"
+            className="w-full max-w-[720px] rounded-xl border px-4 py-2 flex items-center justify-between text-xs"
           >
-            <div className="flex items-center gap-2">
-              <span
-                style={{ backgroundColor: 'var(--studio-accent)' }}
-                className="w-2 h-2 rounded-full animate-pulse"
-              />
-              <span style={{ color: 'var(--studio-text-secondary)' }}>
-                Đang ghi nhận lời nói ({transcripts.length} đoạn)
-              </span>
-            </div>
+            <span style={{ color: 'var(--studio-text-secondary)' }}>
+              Đang ghi nhận lời nói ({transcripts.length} đoạn)
+            </span>
             <button
               type="button"
               onClick={() => setShowSubtitle(true)}
-              style={{ color: 'var(--studio-accent)' }}
-              className="font-medium hover:underline text-[11px] font-['JetBrains_Mono',monospace]"
+              style={{ color: 'var(--studio-badge-text)' }}
+              className="font-medium hover:underline text-xs"
             >
-              [Hiện phụ đề]
+              Hiện phụ đề
             </button>
           </div>
         ) : (
@@ -804,54 +1092,39 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
               backgroundColor: 'var(--studio-surface)',
               borderColor: 'var(--studio-border)',
             }}
-            className="w-full rounded-2xl border p-4 space-y-2 transition-colors animate-fade-in"
+            className="w-full max-w-[720px] rounded-xl border p-3.5 space-y-1.5"
           >
             <div className="flex items-center justify-between text-xs">
-              <span
-                style={{ color: 'var(--studio-text-secondary)' }}
-                className="flex items-center gap-2 font-medium"
-              >
-                <span
-                  style={{ backgroundColor: 'var(--studio-accent)' }}
-                  className="w-2 h-2 rounded-full animate-pulse"
-                />
-                Bản ghi nhận diện giọng nói tức thì
+              <span style={{ color: 'var(--studio-text-secondary)' }} className="font-medium">
+                Phụ đề trực tiếp ({transcripts.length} đoạn)
               </span>
-              <div className="flex items-center gap-3">
-                <span
-                  style={{ color: 'var(--studio-text-muted)' }}
-                  className="font-['JetBrains_Mono',monospace] text-[11px]"
-                >
-                  {transcripts.length} đoạn phát biểu
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setShowSubtitle(false)}
-                  style={{ color: 'var(--studio-text-muted)' }}
-                  className="text-[11px] font-['JetBrains_Mono',monospace] hover:text-[var(--studio-text)]"
-                >
-                  [Ẩn phụ đề]
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => setShowSubtitle(false)}
+                style={{ color: 'var(--studio-text-muted)' }}
+                className="text-xs hover:text-[var(--studio-text)]"
+              >
+                Ẩn phụ đề
+              </button>
             </div>
 
-            <div className="min-h-[44px] flex items-center">
+            <div className="min-h-[36px] flex items-center">
               {transcripts.length > 0 ? (
                 <p
                   style={{ color: 'var(--studio-text)' }}
-                  className="text-sm font-medium leading-relaxed italic"
+                  className="text-sm leading-relaxed"
                 >
                   “{transcripts[transcripts.length - 1].transcript}”
                   {transcripts[transcripts.length - 1].is_final === false && (
-                    <span className="ml-2 text-xs not-italic opacity-60">Đang nhận dạng…</span>
+                    <span className="ml-2 text-xs opacity-60">Đang nhận dạng…</span>
                   )}
                 </p>
               ) : (
                 <p
                   style={{ color: 'var(--studio-text-muted)' }}
-                  className="text-xs italic"
+                  className="text-xs"
                 >
-                  Hãy bắt đầu phát biểu trả lời, hệ thống sẽ nhận dạng phụ đề trực tiếp tại đây...
+                  Hãy bắt đầu trả lời, phụ đề sẽ hiển thị tại đây.
                 </p>
               )}
             </div>
@@ -859,41 +1132,40 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
         )}
       </main>
 
-      {/* 4. BOTTOM FLOATING ACTION COCKPIT */}
+      {/* 4. BOTTOM ACTION BAR */}
       <footer
         style={{
           backgroundColor: 'var(--studio-surface)',
           borderColor: 'var(--studio-border)',
         }}
-        className="w-full border-t px-6 py-2.5 flex flex-col sm:flex-row items-center justify-between gap-3 transition-colors shrink-0"
+        className="w-full border-t px-6 py-2.5 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0"
       >
         <div className="flex items-center gap-3 text-xs">
           <span
             style={{ color: 'var(--studio-text-muted)' }}
-            className="hidden md:inline font-['JetBrains_Mono',monospace] text-[11px]"
+            className="hidden md:inline text-xs"
           >
-            Nhấn <kbd className="px-1.5 py-0.5 rounded border border-current text-[10px]">Phím cách</kbd> để sang câu tiếp theo
+            Nhấn <kbd className="px-1.5 py-0.5 rounded border border-current text-[11px] font-['JetBrains_Mono',monospace]">Space</kbd> để sang câu tiếp theo
           </span>
         </div>
 
         {/* Primary Next Action */}
-        <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
-          {/* Ask AI Followup */}
+        <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">
           <Button
             variant="outline"
             size="lg"
             onClick={handleFollowup}
             disabled={isLoadingFollowup || transcripts.length === 0}
-            icon={isLoadingFollowup ? <RefreshCw size={14} className="animate-spin" /> : <Sparkles size={14} />}
+            icon={isLoadingFollowup ? <RefreshCw size={14} className="animate-spin" /> : undefined}
             style={{
-              borderColor: 'var(--studio-accent)',
+              borderColor: 'var(--studio-border-strong)',
               backgroundColor: 'var(--studio-surface-subtle)',
               color: 'var(--studio-text)',
             }}
-            className="h-11 px-5 font-bold border-2 hover:border-[var(--studio-accent)] hover:bg-[var(--studio-surface-hover)] shadow-sm text-xs sm:text-sm"
-            title="Yêu cầu AI hỏi sâu thêm dựa trên câu trả lời vừa phát biểu"
+            className="h-10 px-4 font-semibold rounded-lg border hover:bg-[var(--studio-surface-hover)] text-xs sm:text-sm"
+            title="Tạo câu hỏi đào sâu dựa trên câu trả lời vừa phát biểu"
           >
-            {isLoadingFollowup ? 'AI đang suy nghĩ...' : 'Hỏi sâu thêm'}
+            {isLoadingFollowup ? 'Đang tạo câu hỏi...' : 'Hỏi sâu thêm'}
           </Button>
 
           {currentIdx < questions.length - 1 ? (
@@ -901,9 +1173,9 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
               variant="default"
               size="lg"
               onClick={() => setCurrentIdx((i) => i + 1)}
-              icon={<ChevronRight size={18} />}
+              icon={<ChevronRight size={17} />}
               style={{ backgroundColor: 'var(--studio-accent)' }}
-              className="h-11 px-6 font-bold text-white shadow-lg flex-1 sm:flex-none hover:opacity-90"
+              className="h-10 px-5 font-semibold text-white rounded-lg flex-1 sm:flex-none hover:opacity-95"
             >
               Câu tiếp theo ({currentIdx + 2}/{questions.length})
             </Button>
@@ -912,8 +1184,8 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
               variant="default"
               size="lg"
               onClick={onFinish}
-              icon={<Check size={18} />}
-              className="h-11 px-8 font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-950/30 flex-1 sm:flex-none"
+              icon={<Check size={17} />}
+              className="h-10 px-6 font-semibold bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg flex-1 sm:flex-none"
             >
               Hoàn thành phỏng vấn
             </Button>

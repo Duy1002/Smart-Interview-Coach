@@ -169,11 +169,13 @@ export function App() {
   const {
     isConnected, isInSession, connectionStatus, connectionError, reconnectAttempt, sttErrorCount, lastSttError,
     activeAlert, alertsEnabled, setAlertsEnabled,
-    liveWpm, transcripts, startSession, sendAudioChunk, sendVisionMetric, stopSession, reconnect,
+    liveWpm, transcripts, startSession, sendAudioChunk, sendVisionMetric, sendAiTurn, stopSession, reconnect,
   } = useInterviewSession({ onSummaryReceived: onSummary });
 
+  const isAiSpeakingRef = useRef(false);
+
   const handlePcmChunk = useCallback((pcm: ArrayBuffer) => {
-    if (currentStep === 'session') sendAudioChunk(pcm);
+    if (currentStep === 'session' && !isAiSpeakingRef.current) sendAudioChunk(pcm);
   }, [currentStep, sendAudioChunk]);
   const { audioLevel, startRecording, stopRecording } = useAudioRecorder(handlePcmChunk);
   const handleVisionMetric = useCallback((metric: {
@@ -431,6 +433,10 @@ export function App() {
                 lastSttError={lastSttError}
                 onViewPartial={handleViewPartialReport}
                 onReconnect={reconnect}
+                onAiSpeakingChange={(speaking) => {
+                  isAiSpeakingRef.current = speaking;
+                  sendAiTurn(speaking);
+                }}
               />
             </motion.div>
           )}

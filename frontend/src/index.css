@@ -3,78 +3,24 @@
 @tailwind utilities;
 
 /* ==========================================================================
-   HCI STUDIO V2 THEME TOKENS (ZERO-NESTED, CALM CONTRAST, 4 DISTINCT PALETTES)
+   STUDIO V2 TOKENS (SINGLE CALM SLATE PALETTE, WCAG AA CONTRAST)
    ========================================================================== */
 :root, [data-theme="obsidian"] {
-  --studio-bg: #070A11;
-  --studio-surface: #0E1422;
-  --studio-surface-subtle: #090E18;
-  --studio-surface-hover: #141D30;
-  --studio-border: rgba(30, 41, 59, 0.7);
-  --studio-border-strong: rgba(51, 65, 85, 0.9);
-  --studio-text: #F8FAFC;
-  --studio-text-secondary: #94A3B8;
+  --studio-bg: #0B0F17;
+  --studio-surface: #111827;
+  --studio-surface-subtle: #161F30;
+  --studio-surface-hover: #1E293B;
+  --studio-border: #1F2937;
+  --studio-border-strong: #334155;
+  --studio-text: #F1F5F9;
+  --studio-text-secondary: #CBD5E1;
   --studio-text-muted: #94A3B8;
-  --studio-accent: #3B82F6;
-  --studio-accent-hover: #2563EB;
-  --studio-accent-glow: rgba(59, 130, 246, 0.25);
-  --studio-badge-bg: rgba(30, 58, 138, 0.4);
-  --studio-badge-text: #60A5FA;
-  --studio-badge-border: rgba(59, 130, 246, 0.35);
-}
-
-[data-theme="nordic"] {
-  --studio-bg: #F4F6F9;
-  --studio-surface: #FFFFFF;
-  --studio-surface-subtle: #EAEFF5;
-  --studio-surface-hover: #F1F5F9;
-  --studio-border: #CBD5E1;
-  --studio-border-strong: #94A3B8;
-  --studio-text: #0F172A;
-  --studio-text-secondary: #334155;
-  --studio-text-muted: #64748B;
-  --studio-accent: #0284C7;
-  --studio-accent-hover: #0369A1;
-  --studio-accent-glow: rgba(2, 132, 199, 0.2);
-  --studio-badge-bg: #E0F2FE;
-  --studio-badge-text: #0369A1;
-  --studio-badge-border: #BAE6FD;
-}
-
-[data-theme="warm-editorial"] {
-  --studio-bg: #14110E;
-  --studio-surface: #1E1914;
-  --studio-surface-subtle: #17130F;
-  --studio-surface-hover: #26201A;
-  --studio-border: #3D3228;
-  --studio-border-strong: #5A493B;
-  --studio-text: #F6F2EB;
-  --studio-text-secondary: #BDB0A4;
-  --studio-text-muted: #82756A;
-  --studio-accent: #D4AF37;
-  --studio-accent-hover: #C59B27;
-  --studio-accent-glow: rgba(212, 175, 55, 0.25);
-  --studio-badge-bg: #2B231A;
-  --studio-badge-text: #E5C365;
-  --studio-badge-border: #57442F;
-}
-
-[data-theme="tokyo-cyber"] {
-  --studio-bg: #030508;
-  --studio-surface: #070E14;
-  --studio-surface-subtle: #04080D;
-  --studio-surface-hover: #0E1A24;
-  --studio-border: rgba(16, 185, 129, 0.25);
-  --studio-border-strong: rgba(16, 185, 129, 0.5);
-  --studio-text: #ECFDF5;
-  --studio-text-secondary: #A7F3D0;
-  --studio-text-muted: #4ADE80;
-  --studio-accent: #10B981;
-  --studio-accent-hover: #059669;
-  --studio-accent-glow: rgba(16, 185, 129, 0.3);
-  --studio-badge-bg: rgba(6, 78, 59, 0.5);
-  --studio-badge-text: #34D399;
-  --studio-badge-border: rgba(16, 185, 129, 0.4);
+  --studio-accent: #2563EB;
+  --studio-accent-hover: #1D4ED8;
+  --studio-accent-glow: rgba(37, 99, 235, 0.2);
+  --studio-badge-bg: rgba(37, 99, 235, 0.14);
+  --studio-badge-text: #93C5FD;
+  --studio-badge-border: rgba(59, 130, 246, 0.28);
 }
 
 :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #050505; color: #f5f5f5; font-synthesis: none; text-rendering: optimizeLegibility; }

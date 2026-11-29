@@ -3,6 +3,7 @@
 from typing import Optional
 from pydantic import BaseModel
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import Response, StreamingResponse
 from app.config import settings
 from app.core.questions import (
     get_all_questions,
@@ -98,3 +99,47 @@ async def generate_followup(payload: FollowupRequest):
         custom_api_key=payload.api_key or "",
     )
     return result
+
+
+class TTSRequest(BaseModel):
+    text: str
+    voice: Optional[str] = None
+
+
+@router.post("/api/tts")
+async def synthesize_tts(payload: TTSRequest):
+    """Synthesize Vietnamese/Bilingual speech WAV using local VieNeu-TTS (ONNX CPU)."""
+    text = (payload.text or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Text is required for TTS")
+
+    from app.services.tts_service import synthesize_wav
+
+    try:
+        wav_bytes = await synthesize_wav(text=text, voice=payload.voice)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"VieNeu-TTS synthesis failed: {exc}") from exc
+
+    if not wav_bytes:
+        raise HTTPException(status_code=502, detail="VieNeu-TTS returned empty audio")
+
+    return Response(content=wav_bytes, media_type="audio/wav")
+
+
+@router.post("/api/tts/stream")
+async def synthesize_tts_stream(payload: TTSRequest):
+    """Stream raw PCM16 mono audio chunks (48kHz) for ultra-low first-audio latency."""
+    text = (payload.text or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Text is required for TTS")
+
+    from app.services.tts_service import get_sample_rate, stream_pcm16
+
+    return StreamingResponse(
+        stream_pcm16(text=text, voice=payload.voice),
+        media_type="application/octet-stream",
+        headers={
+            "X-Sample-Rate": str(get_sample_rate()),
+            "Cache-Control": "no-cache",
+        },
+    )

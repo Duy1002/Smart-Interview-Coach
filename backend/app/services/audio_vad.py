@@ -121,16 +121,22 @@ class UtteranceAccumulator:
         self.is_speaking = False
         self.voiced_samples = 0
         self.silent_samples = 0
+        self.first_voice_offset: Optional[int] = None
         self.last_voice_end = 0
 
     def _finish(self):
-        # Count classified voice only; preserved context is not active speech.
-        duration = self.voiced_samples / self.sample_rate
+        # Gate eligibility by voiced frames, but measure true utterance span from first to last speech frame
+        # (including unvoiced consonants and natural intra-phrase syllable gaps).
+        voiced_duration = self.voiced_samples / self.sample_rate
+        start_byte = self.first_voice_offset if self.first_voice_offset is not None else 0
+        raw_span = max(0.0, (self.last_voice_end - start_byte) / (self.sample_rate * 2))
+        # Include ~0.12s natural consonant/syllable release at phrase end
+        utterance_duration = max(voiced_duration, raw_span + 0.12) if voiced_duration > 0 else 0.0
         pcm = bytes(self.buffer[:self.last_voice_end + self.tail_bytes])
-        eligible = self.is_speaking and duration >= self.min_speech_duration_sec
+        eligible = self.is_speaking and voiced_duration >= self.min_speech_duration_sec
         self._reset()
         if eligible:
-            return pcm16_to_wav(pcm, self.sample_rate), duration, time.time()
+            return pcm16_to_wav(pcm, self.sample_rate), utterance_duration, time.time()
         return None
 
     def push_chunk(self, pcm_chunk: bytes, is_voice: bool | None = None) -> Optional[tuple[bytes, float, float]]:
@@ -148,6 +154,8 @@ class UtteranceAccumulator:
             if not self.buffer:
                 self.buffer.extend(self.preroll)
                 self.preroll.clear()
+            if self.first_voice_offset is None:
+                self.first_voice_offset = len(self.buffer)
             self.buffer.extend(pcm_chunk)
             self.last_voice_end = len(self.buffer)
             self.voiced_samples += samples

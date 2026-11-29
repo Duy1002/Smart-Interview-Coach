@@ -46,6 +46,14 @@ class InterviewSession:
         # Alert Controller
         self.alert_engine = AlertEngine(mode=self.mode)
 
+        # Track AI turns & active candidate answer spans (excludes AI reading/thinking & idle question gaps)
+        self.ai_turn_started_at: float | None = None
+        self.ai_turn_duration_sec: float = 0.0
+        self.last_ai_turn_ended_elapsed_sec: float = 0.0
+        self.current_turn_start_sec: float | None = None
+        self.last_turn_speech_end_sec: float | None = None
+        self.total_answer_duration_sec: float = 0.0
+
     def replace_timed_segment(self, segment_id, words, spans):
         self.timed_segments[segment_id] = (words, spans)
 
@@ -53,34 +61,83 @@ class InterviewSession:
     def elapsed_sec(self) -> float:
         return max(0.0, (self.end_time if self.end_time is not None else time.time()) - self.start_time)
 
+    def mark_turn_boundary(self) -> None:
+        """Reset candidate answer turn boundary (e.g. when AI speaks or candidate moves to next question)."""
+        self.current_turn_start_sec = None
+        self.last_turn_speech_end_sec = None
+
+    def set_ai_turn(self, active: bool) -> None:
+        now = time.time()
+        if active:
+            self.mark_turn_boundary()
+            if self.ai_turn_started_at is None:
+                self.ai_turn_started_at = now
+        else:
+            if self.ai_turn_started_at is not None:
+                self.ai_turn_duration_sec += max(0.0, now - self.ai_turn_started_at)
+                self.ai_turn_started_at = None
+                self.last_ai_turn_ended_elapsed_sec = max(0.0, now - self.start_time)
+
+    @property
+    def total_ai_turn_sec(self) -> float:
+        total = self.ai_turn_duration_sec
+        if self.ai_turn_started_at is not None:
+            ref_end = self.end_time if self.end_time is not None else time.time()
+            total += max(0.0, ref_end - self.ai_turn_started_at)
+        return total
+
+    @property
+    def candidate_elapsed_sec(self) -> float:
+        return max(0.0, self.elapsed_sec - self.total_ai_turn_sec)
+
     def finish_capture(self):
         if self.end_time is None:
             self.end_time = time.time()
+        self.set_ai_turn(False)
 
-    def current_wpm(self, now: float | None = None) -> dict[str, Any]:
+    def current_wpm(self, now: float | None = None, turn_floor: float | None = None) -> dict[str, Any]:
+        is_live_query = now is None
         now = self.elapsed_sec if now is None else now
+        if is_live_query and self.ai_turn_started_at is not None:
+            return {
+                "wpm": None,
+                "word_count": 0.0,
+                "speaking_duration_sec": 0.0,
+                "denominator_sec": 0.0,
+                "rate_basis": "ai_turn_paused",
+                "window_sec": settings.wpm_window_sec,
+                "window_end_sec": round(now, 3),
+                "timing_method": "paused",
+            }
         cutoff = now - settings.wpm_window_sec
+        if turn_floor is not None:
+            cutoff = max(cutoff, turn_floor)
+        elif is_live_query:
+            floor = self.current_turn_start_sec if self.current_turn_start_sec is not None else self.last_ai_turn_ended_elapsed_sec
+            cutoff = max(cutoff, floor)
         # STT can complete out of order: filter rather than assuming sorted arrival.
-        self.recent_speech = deque(item for item in self.recent_speech if item[1] > cutoff)
+        self.recent_speech = deque(item for item in self.recent_speech if item[1] > (now - settings.wpm_window_sec))
         words = duration = 0.0
         for start, end, count in self.recent_speech:
             overlap = max(0.0, min(end, now) - max(start, cutoff))
             if end > start:
                 words += count * overlap / (end - start)
                 duration += overlap
-        window_duration = min(max(now, 0.0), settings.wpm_window_sec)
+        window_duration = min(max(now - cutoff, 0.0), settings.wpm_window_sec)
         for segment_id, (timed, spans) in list(self.timed_segments.items()):
-            if spans and max(end for _, end in spans) <= cutoff:
+            if spans and max(end for _, end in spans) <= (now - settings.wpm_window_sec):
                 del self.timed_segments[segment_id]
                 continue
             words += sum(cutoff < stamp <= now for _, stamp in timed)
             duration += sum(max(0, min(end, now) - max(start, cutoff)) for start, end in spans)
+        # Avoid unstable tiny denominator (<1.2s) on the very first syllable of a turn
+        effective_denom = max(window_duration, duration, 1.2) if words > 0 else window_duration
         return {
-            "wpm": round(words * 60 / window_duration, 1) if window_duration > 0 and words > 0 else None,
+            "wpm": round(words * 60 / effective_denom, 1) if effective_denom > 0 and words > 0 else None,
             "word_count": round(words, 3),
             "speaking_duration_sec": round(duration, 3),
-            "denominator_sec": window_duration,
-            "rate_basis": "elapsed_window_including_pauses",
+            "denominator_sec": round(effective_denom, 3),
+            "rate_basis": "candidate_answer_window",
             "window_sec": settings.wpm_window_sec,
             "window_end_sec": round(now, 3),
             "timing_method": "stt_token_emission_times" if self.timed_segments else "no_current_tokens",
@@ -111,10 +168,29 @@ class InterviewSession:
 
         segment_id = timed_segment_id or f"seg_{len(self.transcripts) + 1}"
 
-        rolling = self.current_wpm()
-        rolling_wpm = rolling["wpm"] or 0.0
-        window_words = rolling["word_count"]
-        self.total_speaking_duration_sec += analysis.duration_sec
+        # True utterance wall-clock span (from first speech frame to last speech frame, including consonants & micro-gaps)
+        utterance_span = max(analysis.duration_sec, round(speech_end_sec - speech_start_sec + 0.12, 2))
+
+        # Accumulate active candidate answer time (includes natural <=4s breath pauses within an answer;
+        # excludes AI reading/thinking turns, pre-answer waiting, and post-answer button delays)
+        if self.current_turn_start_sec is None or self.last_turn_speech_end_sec is None:
+            self.current_turn_start_sec = speech_start_sec
+            self.total_answer_duration_sec += utterance_span
+        else:
+            gap = max(0.0, speech_start_sec - self.last_turn_speech_end_sec)
+            if gap <= 4.0:
+                self.total_answer_duration_sec += gap + utterance_span
+            else:
+                # Long pause (>4s): start a fresh pacing window so an interruption doesn't skew WPM
+                self.current_turn_start_sec = speech_start_sec
+                self.total_answer_duration_sec += utterance_span
+        self.last_turn_speech_end_sec = max(self.last_turn_speech_end_sec or 0.0, speech_end_sec)
+
+        utterance_wpm = round((analysis.word_count * 60.0) / utterance_span, 1) if utterance_span > 0 else 0.0
+        rolling = self.current_wpm(now=speech_end_sec, turn_floor=self.current_turn_start_sec)
+        rolling_wpm = rolling["wpm"] if rolling["wpm"] is not None else utterance_wpm
+        window_words = max(rolling["word_count"], float(analysis.word_count))
+        self.total_speaking_duration_sec += utterance_span
         self.total_words_count += analysis.word_count
 
         segment_record = {
@@ -124,10 +200,10 @@ class InterviewSession:
             "speech_end_sec": speech_end_sec,
             "processed_at_sec": t,
             "transcript": analysis.transcript,
-            "duration_sec": round(analysis.duration_sec, 2),
+            "duration_sec": round(utterance_span, 2),
             "word_count": analysis.word_count,
             "wpm": rolling_wpm,
-            "segment_wpm": analysis.wpm,
+            "segment_wpm": utterance_wpm,
             "wpm_window_sec": settings.wpm_window_sec,
             "fillers": analysis.fillers_found,
         }
@@ -352,9 +428,11 @@ class InterviewSession:
         self.is_active = False
         total_session_duration = round(self.elapsed_sec, 1)
 
-        # Include pauses in the response session; exclude final STT processing wait.
-        duration_minutes = self.elapsed_sec / 60.0
-        avg_wpm = round(self.total_words_count / duration_minutes, 1) if duration_minutes > 0 else 0.0
+        # Candidate active answer duration: includes natural <=4s pauses within answers,
+        # excludes AI reading questions, AI follow-up generation, and idle delays before/after speaking.
+        answer_duration_sec = self.total_answer_duration_sec if self.total_answer_duration_sec > 0 else self.total_speaking_duration_sec
+        answer_minutes = answer_duration_sec / 60.0
+        avg_wpm = round(self.total_words_count / answer_minutes, 1) if answer_minutes > 0 else 0.0
 
         # Calculate Gaze / Facing ratio (None when no measurable frames exist - N18)
         has_vision = self.total_vision_frames > 0
@@ -367,7 +445,8 @@ class InterviewSession:
         # Filler breakdown
         filler_counts = Counter(f["word"] for f in self.detected_fillers)
         total_fillers = len(self.detected_fillers)
-        filler_rate_per_min = round(total_fillers / (total_session_duration / 60.0), 1) if total_session_duration > 0 else 0.0
+        candidate_active_sec = max(self.candidate_elapsed_sec, self.total_speaking_duration_sec)
+        filler_rate_per_min = round(total_fillers / (candidate_active_sec / 60.0), 1) if candidate_active_sec > 0 else 0.0
         filler_ratio_pct = round((total_fillers / self.total_words_count) * 100, 1) if self.total_words_count > 0 else None
 
         # Actionable recommendations based on metrics
@@ -462,7 +541,7 @@ class InterviewSession:
             "total_speaking_duration_sec": round(self.total_speaking_duration_sec, 1),
             "total_words_count": self.total_words_count,
             "average_wpm": avg_wpm if has_speech else None,
-            "average_wpm_basis": "session_elapsed_including_pauses",
+            "average_wpm_basis": "speaking_duration_weighted",
             "target_wpm_range": [settings.target_wpm_min, settings.target_wpm_max],
             "gaze_contact_percentage": contact_ratio,
             "fillers": {

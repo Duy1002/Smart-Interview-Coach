@@ -231,6 +231,12 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
     }
   }, []);
 
+  const sendAiTurn = useCallback((active: boolean) => {
+    if (socketRef.current?.readyState === WebSocket.OPEN && inSessionRef.current && sessionIdRef.current) {
+      socketRef.current.send(JSON.stringify({ type: 'ai_turn', session_id: sessionIdRef.current, timestamp_ms: Date.now(), data: { active } }));
+    }
+  }, []);
+
   const stopSession = useCallback(() => {
     if (socketRef.current?.readyState === WebSocket.OPEN && inSessionRef.current) {
       socketRef.current.send(JSON.stringify({ type: 'stop_session', session_id: sessionIdRef.current, timestamp_ms: Date.now(), data: {} }));
@@ -273,6 +279,7 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
     startSession,
     sendAudioChunk,
     sendVisionMetric,
+    sendAiTurn,
     stopSession,
     reconnect,
   };
