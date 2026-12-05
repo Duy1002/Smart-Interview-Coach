@@ -172,6 +172,7 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
   }, [defaultWsUrl]);
 
   const reconnect = useCallback(() => {
+    shouldReconnectRef.current = true;
     if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
     reconnectAttemptsRef.current = 0;
     const previous = socketRef.current;
@@ -182,6 +183,7 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
   }, [connect]);
 
   const startSession = useCallback(async (mode: SessionMode = 'B'): Promise<boolean> => {
+    shouldReconnectRef.current = true;
     const ready = await connect();
     const socket = socketRef.current;
     if (!ready || !socket || socket.readyState !== WebSocket.OPEN) return false;

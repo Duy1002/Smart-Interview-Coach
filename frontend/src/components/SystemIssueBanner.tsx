@@ -1,17 +1,19 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, ChevronDown, ChevronUp, Info, RefreshCw, WifiOff } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronUp, Info, RefreshCw, WifiOff, X } from 'lucide-react';
 import { IssueActionKey, SystemIssue } from '../types';
 import { cn } from '../utils/cn';
 
 interface SystemIssueBannerProps {
   issues: SystemIssue[];
   onAction: (actionKey: IssueActionKey) => void;
+  onDismiss?: () => void;
   className?: string;
 }
 
 export const SystemIssueBanner: React.FC<SystemIssueBannerProps> = ({
   issues,
   onAction,
+  onDismiss,
   className,
 }) => {
   const [expanded, setExpanded] = useState(false);
@@ -66,32 +68,32 @@ export const SystemIssueBanner: React.FC<SystemIssueBannerProps> = ({
         backgroundColor: 'var(--studio-surface)',
       }}
       className={cn(
-        'w-full rounded-2xl border px-4 py-3 transition-all shadow-sm',
+        'w-full rounded-xl border px-3 py-2 transition-all shadow-sm',
         borderClass,
         className
       )}
     >
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5">
         {/* Left: What -> System Action */}
-        <div className="flex items-start gap-3 min-w-0">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <IconComponent
-            size={18}
+            size={16}
             className={cn(
-              'flex-none mt-0.5',
+              'flex-none',
               iconColor,
               primary.code === 'WS_RECONNECTING' && 'animate-spin'
             )}
           />
-          <div className="space-y-0.5 min-w-0">
+          <div className="min-w-0">
             <p
               style={{ color: 'var(--studio-text)' }}
-              className="text-xs sm:text-sm font-bold leading-snug"
+              className="text-xs font-semibold leading-snug"
             >
               {primary.what}
             </p>
             <p
               style={{ color: 'var(--studio-text-secondary)' }}
-              className="text-xs leading-relaxed"
+              className="text-[11px] leading-snug"
             >
               {primary.systemAction}
             </p>
@@ -99,7 +101,7 @@ export const SystemIssueBanner: React.FC<SystemIssueBannerProps> = ({
         </div>
 
         {/* Right: User Actions + Secondary Issues Coalescing Badge */}
-        <div className="flex flex-wrap items-center gap-2 flex-none">
+        <div className="flex items-center gap-1.5 flex-none">
           {primary.userActions?.map((act) => (
             <button
               key={act.actionKey}
@@ -110,7 +112,7 @@ export const SystemIssueBanner: React.FC<SystemIssueBannerProps> = ({
                 backgroundColor: 'var(--studio-surface-subtle)',
                 color: 'var(--studio-text)',
               }}
-              className="px-3 py-1.5 rounded-xl border text-xs font-semibold hover:opacity-90 transition-all"
+              className="px-2.5 py-1 rounded-lg border text-[11px] font-medium whitespace-nowrap hover:opacity-90 transition-all"
             >
               {act.label}
             </button>
@@ -126,10 +128,23 @@ export const SystemIssueBanner: React.FC<SystemIssueBannerProps> = ({
                 color: 'var(--studio-badge-text)',
                 borderColor: 'var(--studio-badge-border)',
               }}
-              className="px-2.5 py-1.5 rounded-xl border text-[11px] font-['JetBrains_Mono',monospace] font-semibold flex items-center gap-1"
+              className="px-2 py-1 rounded-lg border text-[11px] font-['JetBrains_Mono',monospace] font-semibold whitespace-nowrap flex items-center gap-1"
             >
               <span>+{secondary.length} lưu ý khác</span>
               {expanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+            </button>
+          )}
+
+          {onDismiss && (
+            <button
+              type="button"
+              onClick={onDismiss}
+              aria-label="Đóng tạm thông báo"
+              title="Đóng tạm thông báo"
+              style={{ color: 'var(--studio-text-muted)' }}
+              className="p-1 rounded-md hover:text-[var(--studio-text)] hover:bg-white/5 transition-colors"
+            >
+              <X size={14} />
             </button>
           )}
         </div>
@@ -139,7 +154,7 @@ export const SystemIssueBanner: React.FC<SystemIssueBannerProps> = ({
       {expanded && secondary.length > 0 && (
         <div
           style={{ borderColor: 'var(--studio-border)' }}
-          className="mt-3 pt-2.5 border-t space-y-2"
+          className="mt-2 pt-2 border-t space-y-1"
         >
           {secondary.map((sec) => (
             <div key={sec.code} className="flex items-start gap-2 text-xs">

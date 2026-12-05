@@ -121,6 +121,8 @@ export function useMediaPipePose(onMetric?: (m: VisionMetric) => void) {
                 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
               delegate: 'CPU',
             },
+            outputFaceBlendshapes: false,
+            outputFacialTransformationMatrixes: true,
             runningMode: 'VIDEO',
             numFaces: 1,
           });

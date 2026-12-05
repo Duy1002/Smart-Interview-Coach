@@ -1,7 +1,6 @@
 """LLM Coach Service: Generates intelligent, contextual follow-up interview questions."""
 
 from __future__ import annotations
-import os
 import re
 import logging
 from typing import Any

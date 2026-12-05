@@ -3,8 +3,6 @@ import { ArrowLeft, Mic } from 'lucide-react';
 
 interface V2AppLayoutProps {
   children: React.ReactNode;
-  uiVersion: 'v1' | 'v2';
-  onSwitchUiVersion: (version: 'v1' | 'v2') => void;
   currentScreen: 'welcome' | 'setup' | 'session' | 'report-loading' | 'report-error' | 'dashboard';
   onNavigateHome?: () => void;
   onNavigateBack?: () => void;
@@ -12,8 +10,6 @@ interface V2AppLayoutProps {
 
 export const V2AppLayout: React.FC<V2AppLayoutProps> = ({
   children,
-  uiVersion,
-  onSwitchUiVersion,
   currentScreen,
   onNavigateHome,
   onNavigateBack,
@@ -69,38 +65,6 @@ export const V2AppLayout: React.FC<V2AppLayoutProps> = ({
               >
                 Smart Interview Coach
               </span>
-            </button>
-          </div>
-
-          {/* UI Version Toggle (Preserved functionality) */}
-          <div
-            style={{
-              backgroundColor: 'var(--studio-surface-subtle)',
-              borderColor: 'var(--studio-border)',
-            }}
-            className="flex items-center p-0.5 rounded-lg border text-xs"
-          >
-            <button
-              type="button"
-              onClick={() => onSwitchUiVersion('v1')}
-              style={{
-                color: uiVersion === 'v1' ? '#fff' : 'var(--studio-text-muted)',
-                backgroundColor: uiVersion === 'v1' ? 'var(--studio-border-strong)' : 'transparent',
-              }}
-              className="px-2.5 py-1 rounded-md font-medium transition-colors"
-            >
-              V1
-            </button>
-            <button
-              type="button"
-              onClick={() => onSwitchUiVersion('v2')}
-              style={{
-                color: uiVersion === 'v2' ? '#fff' : 'var(--studio-text-muted)',
-                backgroundColor: uiVersion === 'v2' ? 'var(--studio-accent)' : 'transparent',
-              }}
-              className="px-2.5 py-1 rounded-md font-medium transition-colors"
-            >
-              V2
             </button>
           </div>
         </header>

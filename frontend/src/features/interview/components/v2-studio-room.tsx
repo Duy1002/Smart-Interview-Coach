@@ -1,26 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  AlertCircle,
-  ArrowRight,
   Bell,
   BellOff,
   Bot,
-  Camera,
   Check,
   ChevronRight,
   Clock,
-  Compass,
   Gauge,
+  Lightbulb,
   Mic,
-  Palette,
   RefreshCw,
-  Sparkles,
   Square,
   Volume2,
   VolumeX,
-  Wifi,
-  WifiOff,
-  Zap,
 } from 'lucide-react';
 import { IssueActionKey, Question, RealtimeAlert, SessionMode, SpeechSegment, SystemIssue } from '../../../types';
 import { ConnectionStatus } from '../../../hooks/useInterviewSession';
@@ -36,9 +28,6 @@ import { CalmAlertToast } from '../../../components/CalmAlertToast';
 import { SystemIssueBanner } from '../../../components/SystemIssueBanner';
 import { AudioVisualizer } from '../../../components/AudioVisualizer';
 import { Button } from '../../../components/ui/button';
-import { Badge } from '../../../components/ui/badge';
-import { useStudioTheme } from '../../../context/ThemeContext';
-import { cn } from '../../../utils/cn';
 
 interface V2StudioRoomProps {
   questions: Question[];
@@ -97,9 +86,6 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
     trackingStatus,
     trackingStatusMessage,
     deviationSeconds,
-    neutralCalibrated,
-    calibrateNeutral,
-    resetNeutral,
     startVideoTracking,
     stopVideoTracking,
     onFinish,
@@ -111,20 +97,16 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
     lastSttError = null,
     onViewPartial,
     onReconnect,
-    activeSittingPosition = 'center',
-    applySittingPosition,
-    activePreset = 'standard',
-    setThresholdPreset,
     thresholds,
     isWindowDeviated,
     onAiSpeakingChange,
   } = props;
 
-  const { theme } = useStudioTheme();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [currentIdx, setCurrentIdx] = useState(0);
   const [elapsed, setElapsed] = useState(0);
   const [showSubtitle, setShowSubtitle] = useState(false);
+  const [showHint, setShowHint] = useState(false);
   const [followupQuestion, setFollowupQuestion] = useState<string | null>(null);
   const [followupSource, setFollowupSource] = useState<string | null>(null);
   const [ttsEnabled, setTtsEnabled] = useState(true);
@@ -329,10 +311,11 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
     }
   }, [currentIdx, questions, ttsEnabled, isAiSpeaking]);
 
-  // Clear active follow-up & mark a new answer turn when advancing to a new interview question
+  // Clear active follow-up & hint popover & mark a new answer turn when advancing to a new interview question
   useEffect(() => {
     setFollowupQuestion(null);
     setFollowupSource(null);
+    setShowHint(false);
     if (!ttsEnabled) {
       onAiSpeakingChange?.(true);
       onAiSpeakingChange?.(false);
@@ -355,9 +338,10 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
   }, [activeSpokenText, isStaticQuestion, ttsEnabled]);
   const [isLoadingFollowup, setIsLoadingFollowup] = useState(false);
   const [cameraError, setCameraError] = useState(false);
-  const [showCalibrationPanel, setShowCalibrationPanel] = useState(false);
   const [micSilentSeconds, setMicSilentSeconds] = useState(0);
   const [micPermissionError, setMicPermissionError] = useState(false);
+  const [micCheckFeedback, setMicCheckFeedback] = useState<'ok' | 'blocked' | null>(null);
+  const [dismissedIssuesKey, setDismissedIssuesKey] = useState<string | null>(null);
 
   // Timer
   useEffect(() => {
@@ -375,6 +359,7 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
     if (audioLevel > 2) {
       setMicSilentSeconds(0);
       setMicPermissionError(false);
+      setMicCheckFeedback(null);
       return;
     }
     const t = setInterval(() => {
@@ -524,6 +509,7 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
       });
       if (res.followup_question) {
         handedOffToTts = ttsEnabled;
+        setShowHint(false);
         setFollowupQuestion(res.followup_question);
         setFollowupSource(res.model?.replace('models/', '') || res.source || 'AI');
       }
@@ -566,14 +552,21 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
   }
 
   if (micPermissionError || micSilentSeconds >= 12) {
+    const micSystemAction =
+      micCheckFeedback === 'blocked' || micPermissionError
+        ? 'Trình duyệt đang chặn micro — hãy bấm biểu tượng cài đặt bên trái thanh địa chỉ để bật lại.'
+        : micCheckFeedback === 'ok'
+          ? '✓ Quyền micro đang bật — hãy thử nói to hơn hoặc kiểm tra nút tắt tiếng trên tai nghe.'
+          : 'Hãy kiểm tra micro có đang tắt tiếng không; hệ thống sẽ tự ghi nhận lại khi có âm thanh.';
+
     activeIssues.push({
       code: 'MIC_UNAVAILABLE',
       priority: 2,
       severity: 'warning',
-      what: 'Không nhận được âm thanh từ micro',
-      systemAction: 'Chỉ số tốc độ nói và phụ đề đang tạm ngừng cập nhật cho đến khi có tín hiệu âm thanh.',
+      what: 'Chưa nghe thấy giọng nói từ micro',
+      systemAction: micSystemAction,
       userActions: [
-        { label: 'Kiểm tra quyền micro', actionKey: 'check_mic' },
+        { label: 'Kiểm tra micro', actionKey: 'check_mic' },
         { label: 'Kết thúc phiên', actionKey: 'finish' },
       ],
       timestampMs: Date.now(),
@@ -591,18 +584,25 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
     });
   }
 
-  if (cameraError || !landmarksReliable) {
+  if (cameraError) {
     activeIssues.push({
       code: 'VISION_UNRELIABLE',
       priority: 4,
       severity: 'info',
-      what: cameraError ? 'Không mở được camera' : 'Tạm thời không đo được hướng đầu',
-      systemAction: 'Phần ghi âm và phân tích giọng nói vẫn hoạt động bình thường. Hãy kiểm tra ánh sáng hoặc đưa khuôn mặt vào giữa khung hình.',
+      what: 'Camera chưa sẵn sàng',
+      systemAction: 'Không truy cập được camera. Hãy kiểm tra quyền camera trong trình duyệt; ghi âm giọng nói vẫn hoạt động bình thường.',
       timestampMs: Date.now(),
     });
   }
 
   const hasBlockingIssue = activeIssues.some((i) => i.priority <= 2);
+  const issuesKey = activeIssues.map((i) => i.code).join(',');
+
+  useEffect(() => {
+    if (!issuesKey && dismissedIssuesKey !== null) {
+      setDismissedIssuesKey(null);
+    }
+  }, [issuesKey, dismissedIssuesKey]);
 
   const handleIssueAction = async (actionKey: IssueActionKey) => {
     if (actionKey === 'reconnect') {
@@ -612,9 +612,10 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
         const s = await navigator.mediaDevices.getUserMedia({ audio: true });
         s.getTracks().forEach((t) => t.stop());
         setMicPermissionError(false);
-        setMicSilentSeconds(0);
+        setMicCheckFeedback('ok');
       } catch {
         setMicPermissionError(true);
+        setMicCheckFeedback('blocked');
       }
     } else if (actionKey === 'finish') {
       onFinish();
@@ -667,6 +668,19 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
             <Clock size={12} style={{ color: 'var(--studio-text-muted)' }} />
             <span>{formatTime(elapsed)}</span>
           </span>
+
+          {questions.length > 0 && (
+            <span
+              style={{
+                backgroundColor: 'var(--studio-surface-subtle)',
+                borderColor: 'var(--studio-border)',
+                color: 'var(--studio-text-secondary)',
+              }}
+              className="font-['JetBrains_Mono',monospace] tabular-nums text-xs px-2.5 py-0.5 rounded-md border"
+            >
+              Câu {currentIdx + 1}/{questions.length}
+            </span>
+          )}
         </div>
 
         {/* Global Toolbar Controls */}
@@ -712,19 +726,23 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
         </div>
       </header>
 
-      {/* N17: Floating System Issue Overlay (Does NOT shrink or shift camera layout) */}
-      {activeIssues.length > 0 && (
-        <div className="fixed top-14 left-1/2 -translate-x-1/2 w-[calc(100%-2rem)] max-w-3xl z-40 shadow-2xl">
-          <SystemIssueBanner issues={activeIssues} onAction={handleIssueAction} />
+      {/* N17: Floating System Issue Banner pinned below Top Bar (zero layout shift & zero top clipping) */}
+      {activeIssues.length > 0 && dismissedIssuesKey !== issuesKey && (
+        <div className="fixed top-[54px] left-1/2 -translate-x-1/2 w-[calc(100%-2rem)] max-w-2xl z-40 shadow-xl">
+          <SystemIssueBanner
+            issues={activeIssues}
+            onAction={handleIssueAction}
+            onDismiss={() => setDismissedIssuesKey(issuesKey)}
+          />
         </div>
       )}
 
       {/* 2. CENTER IMMERSIVE STAGE: CÂU HỎI & HERO VIDEO LỚN TRUNG TÂM */}
-      <main className="max-w-5xl mx-auto w-full flex-1 min-h-0 flex flex-col justify-center items-center px-5 py-2.5 gap-3 overflow-y-auto">
-        {/* CINEMA HEADLINE PROMPT (Swaps in-place when AI Follow-up is active) */}
-        <div className="text-center space-y-1.5 shrink-0 w-full max-w-3xl min-h-[84px] flex flex-col justify-center">
+      <main className="max-w-5xl mx-auto w-full flex-1 min-h-0 flex flex-col justify-center items-center px-5 pt-12 pb-2.5 gap-3 overflow-y-auto">
+        {/* QUESTION PROMPT AREA (Swaps in-place when AI Follow-up is active; on-demand keyword chips) */}
+        <div className="relative text-center space-y-2 shrink-0 w-full max-w-3xl flex flex-col justify-center">
           <div className="inline-flex items-center justify-center gap-2 flex-wrap">
-            {followupQuestion ? (
+            {followupQuestion && (
               <>
                 <span
                   style={{
@@ -735,7 +753,7 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
                 >
                   <Bot size={12} />
                   <span>
-                    Câu hỏi đào sâu · Câu {currentIdx + 1}/{questions.length}
+                    Câu hỏi đào sâu
                     {followupSource ? ` (${followupSource})` : ''}
                   </span>
                 </span>
@@ -755,17 +773,6 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
                   ← Về câu gốc
                 </button>
               </>
-            ) : (
-              <span
-                style={{
-                  backgroundColor: 'var(--studio-badge-bg)',
-                  color: 'var(--studio-badge-text)',
-                  borderColor: 'var(--studio-badge-border)',
-                }}
-                className="text-xs font-medium px-2.5 py-0.5 rounded-md border"
-              >
-                Câu {currentIdx + 1} / {questions.length} · {currentQ?.topic || 'Chuyên môn'}
-              </span>
             )}
 
             {/* TTS Playback Control */}
@@ -797,6 +804,25 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
                 </button>
               )
             )}
+
+            {/* On-demand Keyword Hint Toggle (1-row scannable chips directly under question) */}
+            {!followupQuestion && ((currentQ?.keywords && currentQ.keywords.length > 0) || currentQ?.hint) && (
+              <button
+                type="button"
+                onClick={() => setShowHint((prev) => !prev)}
+                aria-expanded={showHint}
+                style={{
+                  backgroundColor: showHint ? 'var(--studio-badge-bg)' : 'var(--studio-surface-subtle)',
+                  borderColor: showHint ? 'var(--studio-badge-border)' : 'var(--studio-border)',
+                  color: showHint ? 'var(--studio-badge-text)' : 'var(--studio-text-secondary)',
+                }}
+                className="text-xs font-medium px-2.5 py-0.5 rounded-md border hover:text-[var(--studio-text)] transition-colors inline-flex items-center gap-1"
+                title="Hiện hoặc ẩn từ khóa gợi nhớ ý chính"
+              >
+                <Lightbulb size={12} />
+                <span>{showHint ? 'Ẩn gợi ý' : 'Gợi ý trả lời'}</span>
+              </button>
+            )}
           </div>
 
           <h2
@@ -806,14 +832,30 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
             {followupQuestion || currentQ?.text || 'Đang tải câu hỏi phỏng vấn...'}
           </h2>
 
-          {!followupQuestion && currentQ?.hint && (
-            <p
-              style={{ color: 'var(--studio-text-muted)' }}
-              className="text-xs max-w-2xl mx-auto line-clamp-1"
-              title={currentQ.hint}
+          {/* Concise 1-row centered Keyword Chips (keeps candidate eye-line aligned with camera) */}
+          {showHint && !followupQuestion && ((currentQ?.keywords && currentQ.keywords.length > 0) || currentQ?.hint) && (
+            <div
+              role="region"
+              aria-label="Từ khóa gợi ý"
+              className="flex flex-wrap items-center justify-center gap-1.5 pt-0.5 animate-fade-in"
             >
-              Gợi ý: {currentQ.hint}
-            </p>
+              {(currentQ?.keywords && currentQ.keywords.length > 0
+                ? currentQ.keywords
+                : [currentQ.hint]
+              ).map((kw) => (
+                <span
+                  key={kw}
+                  style={{
+                    backgroundColor: 'var(--studio-badge-bg)',
+                    borderColor: 'var(--studio-badge-border)',
+                    color: 'var(--studio-badge-text)',
+                  }}
+                  className="text-[11px] font-medium px-2.5 py-0.5 rounded-full border"
+                >
+                  {kw}
+                </span>
+              ))}
+            </div>
           )}
         </div>
 
@@ -895,23 +937,12 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
                       }`}
                   >
                     {!landmarksReliable
-                      ? `⚠ Tạm thời không đo được${trackingStatusMessage ? `: ${trackingStatusMessage.replace(/^Tạm thời không đo được:?\s*/i, '')}` : ''}`
+                      ? `⚠ Chưa nhận rõ khuôn mặt${trackingStatusMessage ? `: ${trackingStatusMessage.replace(/^Tạm thời không đo được:?\s*/i, '')}` : ''}`
                       : isEyeDeviated
-                        ? `⚠ Lệch hướng đầu (${deviationSeconds.toFixed(1)}s/${triggerSec.toFixed(0)}s)`
-                        : '✓ Hướng mặt chính diện'}
+                        ? `⚠ Đang quay mặt đi (${deviationSeconds.toFixed(1)}s/${triggerSec.toFixed(0)}s)`
+                        : '✓ Đang nhìn vào camera'}
                   </span>
                 )}
-
-                <button
-                  type="button"
-                  onClick={() => setShowCalibrationPanel((prev) => !prev)}
-                  disabled={!landmarksReliable}
-                  className="text-xs px-2.5 py-1 rounded-xl backdrop-blur-md bg-black/60 text-slate-300 border border-white/10 hover:text-white hover:bg-black/80 transition-colors flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
-                  title={landmarksReliable ? 'Mở cài đặt hiệu chuẩn & ngưỡng tham khảo' : 'Tạm thời không thể hiệu chuẩn khi mất dấu mặt'}
-                >
-                  <Compass size={13} />
-                  <span>{neutralCalibrated ? 'Tư thế đã ghim' : 'Hiệu chuẩn'}</span>
-                </button>
               </div>
 
               {/* Minimal Listening / Mic-Gate Status Pill */}
@@ -936,134 +967,6 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
             </div>
           </div>
         </div>
-
-        {/* PANEL KIỂM TRA MỐC TƯ THẾ (3 VỊ TRÍ) & NGƯỠNG THAM KHẢO */}
-        {showCalibrationPanel && (
-          <div
-            style={{
-              backgroundColor: 'var(--studio-surface)',
-              borderColor: 'var(--studio-border)',
-            }}
-            className="w-full rounded-2xl border p-4 space-y-3 transition-all"
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold font-['JetBrains_Mono',monospace] uppercase text-slate-300">
-                Thử nghiệm mốc tư thế (3 vị trí ngồi) & Ngưỡng tham khảo
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowCalibrationPanel(false)}
-                className="text-xs text-slate-400 hover:text-white"
-              >
-                Đóng ✕
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-              <div className="space-y-1.5">
-                <span className="text-[11px] text-slate-400">Chọn vị trí ngồi thử nghiệm:</span>
-                <div className="grid grid-cols-3 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => applySittingPosition?.('center')}
-                    className={`py-1 px-2 rounded-lg border text-center transition-all ${activeSittingPosition === 'center'
-                      ? 'bg-emerald-950/80 text-emerald-300 border-emerald-600'
-                      : 'bg-black/40 text-slate-300 border-white/10 hover:bg-black/60'
-                      }`}
-                    title="Ngồi thẳng trực diện webcam (0°, 0°)"
-                  >
-                    1. Chính diện
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => applySittingPosition?.('angled')}
-                    className={`py-1 px-2 rounded-lg border text-center transition-all ${activeSittingPosition === 'angled'
-                      ? 'bg-emerald-950/80 text-emerald-300 border-emerald-600'
-                      : 'bg-black/40 text-slate-300 border-white/10 hover:bg-black/60'
-                      }`}
-                    title="Camera/laptop lệch góc bên bàn (~18°)"
-                  >
-                    2. Lệch góc
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => applySittingPosition?.('low_camera')}
-                    className={`py-1 px-2 rounded-lg border text-center transition-all ${activeSittingPosition === 'low_camera'
-                      ? 'bg-emerald-950/80 text-emerald-300 border-emerald-600'
-                      : 'bg-black/40 text-slate-300 border-white/10 hover:bg-black/60'
-                      }`}
-                    title="Laptop để thấp nhìn hất lên hoặc tựa lưng ngửa nhẹ (~-12°)"
-                  >
-                    3. Cam thấp
-                  </button>
-                </div>
-                <div className="flex items-center gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={calibrateNeutral}
-                    disabled={!landmarksReliable}
-                    className="text-[11px] py-1 px-2.5 rounded-lg bg-indigo-950/80 text-indigo-200 border border-indigo-700 hover:bg-indigo-900 transition-all disabled:opacity-50"
-                  >
-                    Đo góc ngồi hiện tại
-                  </button>
-                  {neutralCalibrated && (
-                    <button
-                      type="button"
-                      onClick={resetNeutral}
-                      className="text-[11px] py-1 px-2 rounded-lg bg-black/40 text-slate-400 border border-white/10 hover:text-white"
-                    >
-                      Đặt lại tâm
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <span className="text-[11px] text-slate-400">
-                  Ngưỡng tham khảo (Yaw {thresholds?.yawThreshold || 25}° / Pitch {thresholds?.pitchThreshold || 20}°):
-                </span>
-                <div className="grid grid-cols-3 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setThresholdPreset?.('standard')}
-                    className={`py-1 px-2 rounded-lg border text-center transition-all ${activePreset === 'standard'
-                      ? 'bg-blue-950/80 text-blue-300 border-blue-600'
-                      : 'bg-black/40 text-slate-300 border-white/10 hover:bg-black/60'
-                      }`}
-                    title="Tiêu chuẩn: Yaw 25°, Pitch 20°, Window 6s/5s"
-                  >
-                    Chuẩn (25°)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setThresholdPreset?.('strict')}
-                    className={`py-1 px-2 rounded-lg border text-center transition-all ${activePreset === 'strict'
-                      ? 'bg-blue-950/80 text-blue-300 border-blue-600'
-                      : 'bg-black/40 text-slate-300 border-white/10 hover:bg-black/60'
-                      }`}
-                    title="Khắt khe: Yaw 18°, Pitch 15°, Window 6s, Kích hoạt ≥5s"
-                  >
-                    Khắt khe (18°)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setThresholdPreset?.('relaxed')}
-                    className={`py-1 px-2 rounded-lg border text-center transition-all ${activePreset === 'relaxed'
-                      ? 'bg-blue-950/80 text-blue-300 border-blue-600'
-                      : 'bg-black/40 text-slate-300 border-white/10 hover:bg-black/60'
-                      }`}
-                    title="Linh hoạt: Yaw 30°, Pitch 25°, Window 6s, Kích hoạt ≥5s"
-                  >
-                    Linh hoạt (30°)
-                  </button>
-                </div>
-                <p className="text-[10px] text-slate-400 pt-1 leading-relaxed">
-                  💡 Hệ thống ước lượng hướng đầu (Head Pose) tham khảo, không coi là eye gaze tracking chính xác.
-                </p>
-              </div>
-            </div>
-          </div>
-        )}
 
         {/* 3. SUBTITLE STREAM (Aligned to camera width) */}
         {!showSubtitle ? (

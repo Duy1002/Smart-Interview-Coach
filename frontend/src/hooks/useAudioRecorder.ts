@@ -60,7 +60,7 @@ export function useAudioRecorder(onPcmChunk?: (pcm: ArrayBuffer) => void) {
       console.error('Error starting audio recording:', err);
       throw err;
     }
-  }, [onPcmChunk]);
+  }, []);
 
   const stopRecording = useCallback(() => {
     if (processorRef.current) {

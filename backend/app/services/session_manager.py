@@ -109,14 +109,15 @@ class InterviewSession:
                 "window_end_sec": round(now, 3),
                 "timing_method": "paused",
             }
-        cutoff = now - settings.wpm_window_sec
+        raw_cutoff = now - settings.wpm_window_sec
+        cutoff = max(0.0, raw_cutoff)
         if turn_floor is not None:
             cutoff = max(cutoff, turn_floor)
         elif is_live_query:
             floor = self.current_turn_start_sec if self.current_turn_start_sec is not None else self.last_ai_turn_ended_elapsed_sec
             cutoff = max(cutoff, floor)
         # STT can complete out of order: filter rather than assuming sorted arrival.
-        self.recent_speech = deque(item for item in self.recent_speech if item[1] > (now - settings.wpm_window_sec))
+        self.recent_speech = deque(item for item in self.recent_speech if item[1] > raw_cutoff)
         words = duration = 0.0
         for start, end, count in self.recent_speech:
             overlap = max(0.0, min(end, now) - max(start, cutoff))
@@ -125,13 +126,13 @@ class InterviewSession:
                 duration += overlap
         window_duration = min(max(now - cutoff, 0.0), settings.wpm_window_sec)
         for segment_id, (timed, spans) in list(self.timed_segments.items()):
-            if spans and max(end for _, end in spans) <= (now - settings.wpm_window_sec):
+            if spans and max(end for _, end in spans) <= raw_cutoff:
                 del self.timed_segments[segment_id]
                 continue
             words += sum(cutoff < stamp <= now for _, stamp in timed)
             duration += sum(max(0, min(end, now) - max(start, cutoff)) for start, end in spans)
-        # Avoid unstable tiny denominator (<1.2s) on the very first syllable of a turn
-        effective_denom = max(window_duration, duration, 1.2) if words > 0 else window_duration
+        # Avoid unstable tiny denominator (<1.2s) on the very first syllable of a live turn
+        effective_denom = max(window_duration, duration, 1.2) if (is_live_query and words > 0) else window_duration
         return {
             "wpm": round(words * 60 / effective_denom, 1) if effective_denom > 0 and words > 0 else None,
             "word_count": round(words, 3),
@@ -430,7 +431,7 @@ class InterviewSession:
 
         # Candidate active answer duration: includes natural <=4s pauses within answers,
         # excludes AI reading questions, AI follow-up generation, and idle delays before/after speaking.
-        answer_duration_sec = self.total_answer_duration_sec if self.total_answer_duration_sec > 0 else self.total_speaking_duration_sec
+        answer_duration_sec = self.total_answer_duration_sec if self.total_answer_duration_sec > 0 else self.candidate_elapsed_sec
         answer_minutes = answer_duration_sec / 60.0
         avg_wpm = round(self.total_words_count / answer_minutes, 1) if answer_minutes > 0 else 0.0
 

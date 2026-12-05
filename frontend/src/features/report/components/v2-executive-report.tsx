@@ -7,6 +7,7 @@ import {
   Gauge,
   Home,
   Info,
+  Lightbulb,
   MessageSquare,
   ShieldAlert,
   Trash2,
@@ -23,13 +24,14 @@ import {
   ReferenceArea,
   ReferenceLine,
 } from 'recharts';
-import { SessionSummary, SpeechSegment, SttFailedSegment, TimelineEvent } from '../../../types';
+import { Question, SessionSummary, SpeechSegment, SttFailedSegment, TimelineEvent } from '../../../types';
 import { Button } from '../../../components/ui/button';
 import { cn } from '../../../utils/cn';
 
 interface V2ExecutiveReportProps {
   summary: SessionSummary;
   hasVisionData: boolean;
+  questions?: Question[];
   onPracticeAgain: () => void;
   onHome: () => void;
   onClearData?: () => void;
@@ -80,6 +82,7 @@ const renderHighlightedTranscript = (text: string, fillers: string[]) => {
 export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
   summary,
   hasVisionData,
+  questions = [],
   onPracticeAgain,
   onHome,
   onClearData,
@@ -181,7 +184,7 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
       const warnings: string[] = [];
       const [minWpm, maxWpm] = summary.target_wpm_range;
 
-      if (seg.wpm > maxWpm) warnings.push(`Nói nhanh (${seg.wpm} WPM > ${maxWpm})`);
+      if (seg.wpm > maxWpm && seg.word_count >= 4) warnings.push(`Nói nhanh (${seg.wpm} WPM > ${maxWpm})`);
       else if (seg.wpm > 0 && seg.wpm < minWpm && seg.word_count >= 4) warnings.push(`Nói chậm (${seg.wpm} WPM < ${minWpm})`);
 
       const linkedEvents = timelineEvents.filter((ev) => {
@@ -787,6 +790,85 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
               )}
             </div>
           </div>
+
+          {/* Reference Key Points per Question (Moved from Live Studio so post-session review stays thorough) */}
+          {questions.length > 0 && (
+            <div
+              style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
+              className="p-4 sm:p-5 rounded-2xl border space-y-3"
+            >
+              <div className="space-y-0.5">
+                <h3
+                  style={{ color: 'var(--studio-text)' }}
+                  className="text-sm font-bold flex items-center gap-2"
+                >
+                  <Lightbulb size={15} style={{ color: 'var(--studio-badge-text)' }} />
+                  Ý chính tham khảo theo câu hỏi
+                </h3>
+                <p style={{ color: 'var(--studio-text-muted)' }} className="text-xs">
+                  Đối chiếu lại các ý chính cần nêu cho từng câu hỏi trong kịch bản vừa luyện tập.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {questions.map((q, idx) => (
+                  <div
+                    key={q.id}
+                    style={{
+                      backgroundColor: 'var(--studio-surface-subtle)',
+                      borderColor: 'var(--studio-border)',
+                    }}
+                    className="p-3.5 rounded-xl border space-y-2"
+                  >
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span
+                        style={{
+                          backgroundColor: 'var(--studio-badge-bg)',
+                          borderColor: 'var(--studio-badge-border)',
+                          color: 'var(--studio-badge-text)',
+                        }}
+                        className="text-[11px] font-['JetBrains_Mono',monospace] font-semibold px-2 py-0.5 rounded-md border"
+                      >
+                        Câu {idx + 1}
+                      </span>
+                      <span
+                        style={{ color: 'var(--studio-text-muted)' }}
+                        className="text-[11px] font-medium"
+                      >
+                        {q.topic || q.category}
+                      </span>
+                    </div>
+
+                    <p style={{ color: 'var(--studio-text)' }} className="text-xs font-semibold leading-snug">
+                      {q.text}
+                    </p>
+
+                    <p style={{ color: 'var(--studio-text-secondary)' }} className="text-xs leading-relaxed">
+                      {q.hint}
+                    </p>
+
+                    {q.keywords && q.keywords.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                        {q.keywords.map((kw) => (
+                          <span
+                            key={kw}
+                            style={{
+                              backgroundColor: 'var(--studio-surface)',
+                              borderColor: 'var(--studio-border)',
+                              color: 'var(--studio-text-secondary)',
+                            }}
+                            className="text-[10px] px-2 py-0.5 rounded-full border"
+                          >
+                            {kw}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

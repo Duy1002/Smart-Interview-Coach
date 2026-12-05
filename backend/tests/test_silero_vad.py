@@ -4,6 +4,7 @@ import wave
 import time
 from unittest.mock import AsyncMock, patch
 import numpy as np
+from app.config import settings
 from app.services.silero import SileroVad
 from app.services.audio_vad import UtteranceAccumulator
 
@@ -94,3 +95,16 @@ class SileroIntegrationTests(unittest.TestCase):
         self.assertTrue(np.all(second._state == 0))
         first.reset()
         self.assertTrue(np.all(first._state == 0))
+
+    def test_transient_click_rejected_by_default_settings(self):
+        vad = UtteranceAccumulator(
+            min_speech_duration_sec=settings.silero_min_speech_sec,
+            speech_start_chunks=settings.vad_speech_start_chunks,
+        )
+        voiced = np.full(2048, 1000, dtype='<i2').tobytes()  # 0.128s chunk
+        quiet = np.full(2048, 10, dtype='<i2').tobytes()
+        # A single transient keyboard tap / click (1 chunk) never triggers speaking
+        self.assertIsNone(vad.push_chunk(voiced, True))
+        for _ in range(10):
+            self.assertIsNone(vad.push_chunk(quiet, False))
+        self.assertIsNone(vad.flush())

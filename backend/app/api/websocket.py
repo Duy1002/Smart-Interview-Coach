@@ -35,7 +35,7 @@ async def interview_websocket_endpoint(websocket: WebSocket):
     vad_accumulator = UtteranceAccumulator(
         min_speech_duration_sec=settings.silero_min_speech_sec,
         silence_duration_sec=settings.vad_silence_duration_sec,
-        speech_start_chunks=1,
+        speech_start_chunks=settings.vad_speech_start_chunks,
     )
     session_id = str(uuid.uuid4())[:8]
     pending_audio: dict | None = None
@@ -90,6 +90,9 @@ async def interview_websocket_endpoint(websocket: WebSocket):
             await deliver(job, None, RuntimeError('Invalid STT timestamps'))
             return
         text = ' '.join(word for word, _ in timed)
+        if job['final'] and len(timed) <= 1 and job['duration'] < 0.6:
+            session.replace_timed_segment(job['id'], [], [])
+            return
         if job['final']:
             finalized_words[job['id']] = timed[-6:]
             if job['continuation_from']:

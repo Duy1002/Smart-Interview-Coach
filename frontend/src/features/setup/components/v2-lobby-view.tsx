@@ -3,7 +3,9 @@ import {
   ArrowRight,
   Camera,
   Check,
+  ChevronDown,
   Compass,
+  Info,
   Mic,
   RefreshCw,
   UserCheck,
@@ -81,6 +83,29 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [micState, setMicState] = useState<'granted' | 'pending' | 'denied'>('pending');
   const [testAudioLevel, setTestAudioLevel] = useState(0);
+  const [showAdvancedPose, setShowAdvancedPose] = useState(false);
+  const [justCalibrated, setJustCalibrated] = useState(false);
+  const calibratedTimerRef = useRef<number | null>(null);
+
+  const handleCalibrate = () => {
+    calibrateNeutral();
+    setJustCalibrated(true);
+    if (calibratedTimerRef.current) {
+      window.clearTimeout(calibratedTimerRef.current);
+    }
+    calibratedTimerRef.current = window.setTimeout(() => {
+      setJustCalibrated(false);
+      calibratedTimerRef.current = null;
+    }, 2500);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (calibratedTimerRef.current) {
+        window.clearTimeout(calibratedTimerRef.current);
+      }
+    };
+  }, []);
 
   // Mic test & permission setup
   useEffect(() => {
@@ -261,6 +286,21 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
         )}
       </div>
 
+      {(!streamReady || micState !== 'granted') && (
+        <div className="flex items-center gap-2 px-3 py-2 rounded-lg border border-amber-800/50 bg-amber-950/30 text-xs text-amber-200">
+          <Info size={14} className="shrink-0 text-amber-400" />
+          <span>
+            Chưa cấp quyền{' '}
+            {!streamReady && micState !== 'granted'
+              ? 'Camera và Micro'
+              : !streamReady
+                ? 'Camera'
+                : 'Micro'}
+            : hãy bấm biểu tượng cài đặt bên trái thanh địa chỉ trình duyệt (Site settings) để bật quyền, sau đó tải lại trang.
+          </span>
+        </div>
+      )}
+
       {/* 2. TWO-COLUMN COMPACT WORKSPACE */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
         {/* LEFT COLUMN (7 COLS): CAMERA PREVIEW + STEP 02 CALIBRATION */}
@@ -309,12 +349,12 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
                     <Button
                       variant={neutralCalibrated ? 'success' : 'default'}
                       size="sm"
-                      onClick={calibrateNeutral}
+                      onClick={handleCalibrate}
                       icon={<UserCheck size={14} />}
                       style={{ backgroundColor: neutralCalibrated ? '#059669' : 'var(--studio-accent)' }}
                       className="text-white h-8 text-xs rounded-lg shadow-sm"
                     >
-                      {neutralCalibrated ? 'Đã ghim mốc tư thế' : 'Lấy mốc tư thế'}
+                      {justCalibrated ? '✓ Đã lưu góc mới' : neutralCalibrated ? 'Đã ghim tư thế' : 'Ghim tư thế'}
                     </Button>
                   )}
                 </div>
@@ -322,7 +362,7 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
             )}
           </div>
 
-          {/* Step 2: Posture & Thresholds */}
+          {/* Step 2: Camera Gaze Alignment (Progressive Disclosure) */}
           <div
             style={{
               backgroundColor: 'var(--studio-surface)',
@@ -330,121 +370,162 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
             }}
             className="w-full rounded-xl border p-3.5 space-y-2.5 flex-1"
           >
-            <div className="flex items-center justify-between">
-              <span style={{ color: 'var(--studio-text)' }} className="text-xs font-semibold">
-                Bước 2 · Tư thế ngồi & ngưỡng góc đầu
-              </span>
-              <span style={{ color: 'var(--studio-text-muted)' }} className="text-[11px] font-['JetBrains_Mono',monospace] tabular-nums">
-                {neutralCalibrated ? 'Đã ghim mốc' : 'Mặc định (0°, 0°)'}
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <span style={{ color: 'var(--studio-text)' }} className="text-xs font-semibold block">
+                  Bước 2 · Căn chỉnh góc nhìn camera
+                </span>
+                <p style={{ color: 'var(--studio-text-secondary)' }} className="text-xs leading-snug">
+                  Ngồi thoải mái, nhìn thẳng vào webcam rồi bấm <strong>Ghim tư thế</strong> nếu muốn cố định góc ngồi hiện tại.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <span
+                  className={cn(
+                    'text-[11px] font-medium px-2 py-0.5 rounded-md border transition-colors',
+                    justCalibrated
+                      ? 'bg-emerald-900/70 text-emerald-200 border-emerald-500/70'
+                      : neutralCalibrated
+                        ? 'bg-emerald-950/50 text-emerald-300 border-emerald-800/60'
+                        : 'bg-slate-900/60 text-slate-300 border-slate-700/60'
+                  )}
+                >
+                  {justCalibrated
+                    ? '✓ Đã lưu góc ngồi mới'
+                    : neutralCalibrated
+                      ? '✓ Đã ghim góc ngồi'
+                      : 'Đang dùng góc thẳng mặc định'}
+                </span>
+              </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-              {/* Sitting position */}
-              <div
-                style={{ backgroundColor: 'var(--studio-surface-subtle)', borderColor: 'var(--studio-border)' }}
-                className="space-y-2 p-2.5 rounded-lg border"
+            <div className="flex items-center justify-between pt-0.5">
+              <button
+                type="button"
+                onClick={() => setShowAdvancedPose((prev) => !prev)}
+                aria-expanded={showAdvancedPose}
+                style={{ color: 'var(--studio-badge-text)' }}
+                className="text-xs font-medium inline-flex items-center gap-1 hover:underline"
               >
-                <div className="flex items-center justify-between">
-                  <span style={{ color: 'var(--studio-text-secondary)' }} className="text-[11px] font-medium">
-                    Vị trí ngồi
-                  </span>
-                  <div className="flex items-center gap-1.5">
+                <span>Tùy chỉnh vị trí & mức nhắc nhở</span>
+                <ChevronDown
+                  size={14}
+                  className={cn('transition-transform duration-200', showAdvancedPose && 'rotate-180')}
+                />
+              </button>
+
+              {neutralCalibrated && (
+                <button
+                  type="button"
+                  onClick={resetNeutral}
+                  style={{ color: 'var(--studio-text-muted)' }}
+                  className="text-xs hover:text-[var(--studio-text)]"
+                >
+                  Khôi phục mặc định
+                </button>
+              )}
+            </div>
+
+            {showAdvancedPose && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-1 animate-fade-in">
+                {/* Camera placement */}
+                <div
+                  style={{ backgroundColor: 'var(--studio-surface-subtle)', borderColor: 'var(--studio-border)' }}
+                  className="space-y-2 p-2.5 rounded-lg border"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span style={{ color: 'var(--studio-text-secondary)' }} className="text-[11px] font-medium">
+                      Vị trí đặt camera
+                    </span>
                     <button
                       type="button"
-                      onClick={calibrateNeutral}
+                      onClick={handleCalibrate}
                       disabled={!faceDetected}
-                      style={{ borderColor: 'var(--studio-border-strong)', color: 'var(--studio-text)' }}
+                      style={{ borderColor: justCalibrated ? '#10B981' : 'var(--studio-border-strong)', color: justCalibrated ? '#6EE7B7' : 'var(--studio-text)' }}
                       className="text-[11px] py-0.5 px-2 rounded border bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] transition-colors disabled:opacity-40"
                     >
-                      Đo góc hiện tại
+                      {justCalibrated ? '✓ Đã đo' : 'Đo góc hiện tại'}
                     </button>
-                    {neutralCalibrated && (
-                      <button
-                        type="button"
-                        onClick={resetNeutral}
-                        style={{ color: 'var(--studio-text-muted)' }}
-                        className="text-[11px] py-0.5 px-1.5 hover:text-[var(--studio-text)]"
-                      >
-                        Đặt lại
-                      </button>
-                    )}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'center', label: 'Trước mặt', title: 'Ngồi thẳng đối diện webcam (0°, 0°)' },
+                        { id: 'angled', label: 'Đặt lệch bên', title: 'Webcam hoặc màn hình đặt chếch một bên (~18°)' },
+                        { id: 'low_camera', label: 'Dưới tầm mắt', title: 'Laptop đặt thấp dưới tầm mắt (~-12°)' },
+                      ] as const
+                    ).map((pos) => {
+                      const active = activeSittingPosition === pos.id;
+                      return (
+                        <button
+                          key={pos.id}
+                          type="button"
+                          onClick={() => applySittingPosition?.(pos.id)}
+                          title={pos.title}
+                          style={{
+                            backgroundColor: active ? 'var(--studio-accent)' : 'var(--studio-surface)',
+                            borderColor: active ? 'var(--studio-accent)' : 'var(--studio-border)',
+                            color: active ? '#fff' : 'var(--studio-text-secondary)',
+                          }}
+                          className="py-1.5 px-1.5 rounded-md border text-center text-[11px] font-medium transition-colors"
+                        >
+                          {pos.label}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {(
-                    [
-                      { id: 'center', label: 'Chính diện', title: 'Ngồi thẳng trực diện webcam (0°, 0°)' },
-                      { id: 'angled', label: 'Lệch góc', title: 'Camera/laptop lệch một bên bàn (~18°)' },
-                      { id: 'low_camera', label: 'Cam thấp', title: 'Laptop để thấp (~-12°)' },
-                    ] as const
-                  ).map((pos) => {
-                    const active = activeSittingPosition === pos.id;
-                    return (
-                      <button
-                        key={pos.id}
-                        type="button"
-                        onClick={() => applySittingPosition?.(pos.id)}
-                        title={pos.title}
-                        style={{
-                          backgroundColor: active ? 'var(--studio-accent)' : 'var(--studio-surface)',
-                          borderColor: active ? 'var(--studio-accent)' : 'var(--studio-border)',
-                          color: active ? '#fff' : 'var(--studio-text-secondary)',
-                        }}
-                        className="py-1.5 px-1.5 rounded-md border text-center text-[11px] font-medium transition-colors"
-                      >
-                        {pos.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
 
-              {/* Angle thresholds */}
-              <div
-                style={{ backgroundColor: 'var(--studio-surface-subtle)', borderColor: 'var(--studio-border)' }}
-                className="space-y-2 p-2.5 rounded-lg border"
-              >
-                <div className="flex items-center justify-between">
-                  <span style={{ color: 'var(--studio-text-secondary)' }} className="text-[11px] font-medium">
-                    Độ nhạy góc đầu
+                {/* Alert sensitivity */}
+                <div
+                  style={{ backgroundColor: 'var(--studio-surface-subtle)', borderColor: 'var(--studio-border)' }}
+                  className="space-y-2 p-2.5 rounded-lg border"
+                >
+                  <span style={{ color: 'var(--studio-text-secondary)' }} className="text-[11px] font-medium block">
+                    Mức độ nhắc khi quay mặt đi
                   </span>
-                  <span style={{ color: 'var(--studio-text-muted)' }} className="text-[11px] font-['JetBrains_Mono',monospace] tabular-nums">
-                    ±{thresholds?.yawThreshold || 25}° / ±{thresholds?.pitchThreshold || 20}°
-                  </span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'standard', label: 'Vừa phải', title: 'Khuyên dùng: cho phép quay đầu nhẹ tự nhiên (±25°/±20°)' },
+                        { id: 'strict', label: 'Nghiêm ngặt', title: 'Nhắc sớm khi hơi quay mặt khỏi webcam (±18°/±15°)' },
+                        { id: 'relaxed', label: 'Thoải mái', title: 'Cho phép cử động đầu rộng hơn khi suy nghĩ (±30°/±25°)' },
+                      ] as const
+                    ).map((preset) => {
+                      const active = activePreset === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => setThresholdPreset?.(preset.id)}
+                          title={preset.title}
+                          style={{
+                            backgroundColor: active ? 'var(--studio-accent)' : 'var(--studio-surface)',
+                            borderColor: active ? 'var(--studio-accent)' : 'var(--studio-border)',
+                            color: active ? '#fff' : 'var(--studio-text-secondary)',
+                          }}
+                          className="py-1.5 px-1.5 rounded-md border text-center text-[11px] font-medium transition-colors"
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p style={{ color: 'var(--studio-text-muted)' }} className="text-[11px] leading-snug">
+                    {activePreset === 'strict'
+                      ? 'Nhắc ngay nếu bạn quay mặt khỏi ống kính hơn 5 giây (phù hợp luyện phỏng vấn nghiêm túc).'
+                      : activePreset === 'relaxed'
+                        ? 'Cho phép quay đầu thoải mái hơn để suy nghĩ hoặc nhìn ghi chú ngắn.'
+                        : 'Khuyên dùng: nhắc khi quay mặt khỏi camera liên tục hơn 5 giây.'}
+                  </p>
                 </div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {(
-                    [
-                      { id: 'standard', label: 'Tiêu chuẩn', title: 'Yaw 25°, Pitch 20°' },
-                      { id: 'strict', label: 'Khắt khe', title: 'Yaw 18°, Pitch 15°' },
-                      { id: 'relaxed', label: 'Linh hoạt', title: 'Yaw 30°, Pitch 25°' },
-                    ] as const
-                  ).map((preset) => {
-                    const active = activePreset === preset.id;
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => setThresholdPreset?.(preset.id)}
-                        title={preset.title}
-                        style={{
-                          backgroundColor: active ? 'var(--studio-accent)' : 'var(--studio-surface)',
-                          borderColor: active ? 'var(--studio-accent)' : 'var(--studio-border)',
-                          color: active ? '#fff' : 'var(--studio-text-secondary)',
-                        }}
-                        className="py-1.5 px-1.5 rounded-md border text-center text-[11px] font-medium transition-colors"
-                      >
-                        {preset.label}
-                      </button>
-                    );
-                  })}
-                </div>
+
+                <p style={{ color: 'var(--studio-text-muted)' }} className="sm:col-span-2 text-[11px] leading-snug">
+                  Hệ thống ước lượng hướng quay đầu (Head Pose) để tham khảo hướng nhìn về camera, không thay thế thiết bị theo dõi đồng tử (eye-tracking) chuyên dụng.
+                </p>
               </div>
-            </div>
-            <p style={{ color: 'var(--studio-text-muted)' }} className="text-[11px] leading-snug">
-              Ước lượng hướng đầu (Head Pose) làm ngưỡng tham khảo hướng nhìn về camera, không thay thế thiết bị eye-tracking chuyên dụng.
-            </p>
+            )}
           </div>
         </div>
 

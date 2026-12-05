@@ -15,6 +15,7 @@ export interface Question {
   text: string;
   hint: string;
   topic?: string;
+  keywords?: string[];
 }
 
 export interface ScenarioSummary {
