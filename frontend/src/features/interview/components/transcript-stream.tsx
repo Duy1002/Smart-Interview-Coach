@@ -48,14 +48,14 @@ export const TranscriptStream: React.FC<TranscriptStreamProps> = ({
                 <span>{formatTime(seg.timestamp)}</span>
                 <span
                   className={`font-semibold ${
-                    seg.wpm < 100
+                    seg.wpm == null ? 'text-slate-400' : seg.wpm < 100
                       ? 'text-amber-400'
                       : seg.wpm > 170
                       ? 'text-rose-400'
                       : 'text-emerald-400'
                   }`}
                 >
-                  {seg.wpm} WPM
+                  {seg.wpm == null ? 'Chưa đo được' : `${seg.wpm} WPM`}
                 </span>
               </div>
 

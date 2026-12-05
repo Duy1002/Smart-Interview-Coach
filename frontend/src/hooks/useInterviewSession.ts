@@ -193,12 +193,21 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
       startAckTimerRef.current = window.setTimeout(() => {
         startAckRef.current = null;
         setConnectionError('Backend chưa xác nhận bắt đầu phiên.');
-        if (socketRef.current?.readyState === WebSocket.OPEN) socketRef.current.send(JSON.stringify({ type: 'stop_session' }));
+        if (socketRef.current?.readyState === WebSocket.OPEN && sessionIdRef.current) {
+          socketRef.current.send(
+            JSON.stringify({
+              type: 'stop_session',
+              session_id: sessionIdRef.current,
+              timestamp_ms: Date.now(),
+              data: {},
+            }),
+          );
+        }
         resolve(false);
       }, 10000);
       const sessionId = crypto.randomUUID();
       sessionIdRef.current = sessionId;
-      socket.send(JSON.stringify({ type: 'start_session', session_id: sessionId, timestamp_ms: Date.now(), data: { mode } }));
+      socket.send(JSON.stringify({ type: 'start_session', session_id: sessionId, timestamp_ms: Date.now(), data: { mode, alerts_enabled: alertsEnabledRef.current } }));
     });
   }, [connect]);
 
@@ -219,6 +228,8 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
     landmarks_reliable?: boolean;
     tracking_status?: string;
     deviation_seconds?: number;
+    preset?: string;
+    thresholds?: Record<string, number>;
   }) => {
     const now = performance.now();
     const stateChanged = lastDeviationRef.current !== metric.is_deviated;
@@ -240,6 +251,9 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
   const setAlertsEnabled = useCallback((enabled: boolean) => {
     alertsEnabledRef.current = enabled;
     setAlertsEnabledState(enabled);
+    if (socketRef.current?.readyState === WebSocket.OPEN && inSessionRef.current) {
+      socketRef.current.send(JSON.stringify({ type: "set_alerts_enabled", session_id: sessionIdRef.current, timestamp_ms: Date.now(), data: { enabled } }));
+    }
     if (!enabled) setActiveAlert(null);
   }, []);
 

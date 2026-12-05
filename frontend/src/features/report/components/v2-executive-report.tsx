@@ -153,8 +153,8 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
       const warnings: string[] = [];
       const [minWpm, maxWpm] = summary.target_wpm_range;
 
-      if (seg.wpm > maxWpm) warnings.push(`Nói nhanh (${seg.wpm} WPM > ${maxWpm})`);
-      else if (seg.wpm > 0 && seg.wpm < minWpm && seg.word_count >= 4) warnings.push(`Nói chậm (${seg.wpm} WPM < ${minWpm})`);
+      if (seg.wpm != null && seg.wpm > maxWpm) warnings.push(`Nói nhanh (${seg.wpm} WPM > ${maxWpm})`);
+      else if (seg.wpm != null && seg.wpm > 0 && seg.wpm < minWpm && seg.word_count >= 4) warnings.push(`Nói chậm (${seg.wpm} WPM < ${minWpm})`);
 
       const linkedEvents = timelineEvents.filter((ev) => {
         if (ev.related_segment_id && seg.segment_id && ev.related_segment_id === seg.segment_id) {
@@ -420,7 +420,7 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
                 {fillerRatioPct !== null ? `${fillerRatioPct}%` : 'Không đo được'}
               </div>
               <span style={{ color: 'var(--studio-text-muted)' }} className="text-[11px] block truncate">
-                {hasSpeech ? `${summary.fillers.total_count} lần · ${summary.fillers.rate_per_min} từ/phút` : 'Chưa có lời nói'}
+                {hasSpeech ? `${summary.fillers.total_count} lần · ${summary.fillers.rate_per_min ?? '—'} từ/phút` : 'Chưa có lời nói'}
               </span>
             </div>
 
@@ -818,7 +818,7 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
                         )}
 
                         <span style={{ color: 'var(--studio-accent)' }} className="font-bold">
-                          {segment.wpm} WPM
+                          {segment.wpm == null ? 'Chưa đo được' : `${segment.wpm} WPM`}
                         </span>
                       </div>
                     </div>

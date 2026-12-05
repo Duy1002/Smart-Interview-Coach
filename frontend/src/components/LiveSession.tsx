@@ -179,7 +179,7 @@ export const LiveSession: React.FC<LiveSessionProps> = (props) => {
           <article className="surface-card transcript-card">
             <div className="section-heading"><div><span className="section-kicker">NHẬN DẠNG TRỰC TIẾP</span><h2>Lời nói được nhận dạng</h2></div><span className="quiet-label">{transcripts.length} đoạn</span></div>
             <div className="transcript-list" aria-live="polite" aria-relevant="additions">
-              {transcripts.length === 0 ? <div className="empty-transcript"><Mic size={18} /><span>{isConnected ? 'Đang chờ backend nhận dạng câu trả lời…' : 'Transcript tạm dừng khi mất kết nối.'}</span></div> : transcripts.map((segment, index) => <div className="transcript-entry" key={`${segment.timestamp}-${index}`}><div><span>{formatTime(segment.timestamp)}</span><strong>{segment.wpm} WPM</strong></div><p>{segment.transcript}</p>{segment.fillers.length > 0 && <small>Từ đệm: {segment.fillers.join(', ')}</small>}</div>)}
+              {transcripts.length === 0 ? <div className="empty-transcript"><Mic size={18} /><span>{isConnected ? 'Đang chờ backend nhận dạng câu trả lời…' : 'Transcript tạm dừng khi mất kết nối.'}</span></div> : transcripts.map((segment, index) => <div className="transcript-entry" key={`${segment.timestamp}-${index}`}><div><span>{formatTime(segment.timestamp)}</span><strong>{segment.wpm == null ? 'Chưa đo được' : `${segment.wpm} WPM`}</strong></div><p>{segment.transcript}</p>{segment.fillers.length > 0 && <small>Từ đệm: {segment.fillers.join(', ')}</small>}</div>)}
               <div ref={transcriptEndRef} />
             </div>
           </article>

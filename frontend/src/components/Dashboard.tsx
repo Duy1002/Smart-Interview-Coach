@@ -5,8 +5,9 @@ import { SessionSummary } from '../types';
 
 interface DashboardProps { summary: SessionSummary; hasVisionData: boolean; onPracticeAgain: () => void; onHome: () => void; }
 
-export const Dashboard: React.FC<DashboardProps> = ({ summary, hasVisionData, onPracticeAgain, onHome }) => {
-  const hasSpeech = summary.transcripts.length > 0;
+export const Dashboard: React.FC<DashboardProps> = ({ summary, onPracticeAgain, onHome }) => {
+  const hasSpeech = summary.data_completeness?.has_speech ?? summary.total_words_count > 0;
+  const hasVisionData = summary.gaze_contact_percentage != null;
   const chartData = summary.transcripts.map((segment) => ({
     time: `${Math.round(segment.timestamp)}s`, wpm: segment.wpm, transcript: segment.transcript,
   }));
@@ -21,8 +22,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ summary, hasVisionData, on
       </header>
 
       <div className="report-grid">
-        <article className="report-stat"><span><Volume2 size={13} /> Tốc độ nói trung bình</span><strong>{hasSpeech ? summary.average_wpm : '—'}{hasSpeech && <small> WPM</small>}</strong><small>{hasSpeech ? `Mục tiêu ${summary.target_wpm_range[0]}–${summary.target_wpm_range[1]} WPM` : 'Chưa có transcript từ backend'}</small></article>
-        <article className="report-stat"><span><MessageSquare size={13} /> Từ đệm nhận dạng</span><strong>{hasSpeech ? summary.fillers.total_count : '—'}</strong><small>{hasSpeech ? `${summary.fillers.rate_per_min} từ/phút` : 'Chưa có dữ liệu lời nói'}</small></article>
+        <article className="report-stat"><span><Volume2 size={13} /> Tốc độ nói trung bình</span><strong>{summary.average_wpm ?? '—'}{summary.average_wpm != null && <small> WPM</small>}</strong><small>{hasSpeech ? `Mục tiêu ${summary.target_wpm_range[0]}–${summary.target_wpm_range[1]} WPM` : 'Chưa có transcript từ backend'}</small></article>
+        <article className="report-stat"><span><MessageSquare size={13} /> Từ đệm nhận dạng</span><strong>{hasSpeech ? summary.fillers.total_count : '—'}</strong><small>{hasSpeech ? `${summary.fillers.rate_per_min ?? '—'} từ/phút` : 'Chưa có dữ liệu lời nói'}</small></article>
         <article className="report-stat"><span><Clock3 size={13} /> Thời lượng phiên</span><strong>{formatSec(summary.total_duration_sec)}</strong><small>{summary.total_words_count} từ được nhận dạng</small></article>
         <article className="report-stat"><span><Eye size={13} /> Hướng về camera</span><strong>{hasVisionData ? `${summary.gaze_contact_percentage}%` : '—'}</strong><small>{hasVisionData ? 'Giá trị backend trả về' : 'Chưa có dữ liệu camera trong phiên'}</small></article>
       </div>
@@ -41,7 +42,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ summary, hasVisionData, on
         <article className="report-card"><h2>Phân bố từ đệm</h2>{Object.keys(summary.fillers.breakdown).length ? <ul className="report-list">{Object.entries(summary.fillers.breakdown).map(([word, count]) => <li key={word}><strong>“{word}”</strong><span>{count} lần</span></li>)}</ul> : <div className="empty-report">{hasSpeech ? 'Không có từ đệm trong transcript.' : 'Chưa có dữ liệu lời nói để đánh giá.'}</div>}</article>
       </div>
 
-      <article className="report-card"><h2><FileText size={14} /> Transcript từ backend</h2>{summary.transcripts.length ? <div className="report-transcript">{summary.transcripts.map((segment, index) => <div className="transcript-entry" key={`${segment.timestamp}-${index}`}><div><span>{formatSec(segment.timestamp)} · {segment.duration_sec}s</span><strong>{segment.wpm} WPM</strong></div><p>{segment.transcript}</p></div>)}</div> : <div className="empty-report">Phiên này không có transcript được backend trả về.</div>}<p className="metric-caveat">{hasVisionData ? 'Đã gửi dữ liệu hướng mặt trong phiên. Backend hiện không trả kèm số frame đã xử lý nên tỷ lệ được hiển thị theo giá trị tổng kết backend.' : 'Không ghi nhận dữ liệu hướng mặt được gửi trong phiên; chỉ số camera được để trống thay vì hiển thị giá trị mặc định.'}</p></article>
+      <article className="report-card"><h2><FileText size={14} /> Transcript từ backend</h2>{summary.transcripts.length ? <div className="report-transcript">{summary.transcripts.map((segment, index) => <div className="transcript-entry" key={`${segment.timestamp}-${index}`}><div><span>{formatSec(segment.timestamp)} · {segment.duration_sec}s</span><strong>{segment.wpm == null ? 'Chưa đo được' : `${segment.wpm} WPM`}</strong></div><p>{segment.transcript}</p></div>)}</div> : <div className="empty-report">Phiên này không có transcript được backend trả về.</div>}<p className="metric-caveat">{hasVisionData ? 'Tỉ lệ hướng mặt về camera được tính theo thời gian đo tin cậy.' : 'Chưa có đủ dữ liệu camera tin cậy để đo.'}</p></article>
     </section>
   );
 };

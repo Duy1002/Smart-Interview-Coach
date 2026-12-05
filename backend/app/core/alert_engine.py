@@ -11,7 +11,6 @@ Enforces HCI design rules from project specification (Tuần 6 Unified Rules):
 from __future__ import annotations
 
 import logging
-import time
 from collections import deque
 from typing import Optional
 
@@ -47,9 +46,10 @@ class AlertItem:
 
 class AlertEngine:
     def __init__(self, mode: str = "B"):
+        self.muted = False
+        self.latest_elapsed_sec = 0.0
         self.mode = mode.upper()  # "A" or "B"
         self.last_alert_time_by_category: dict[str, float] = {}
-        self.last_alert_time_by_code: dict[str, float] = {}
         self.alert_history = deque()  # stores timestamps of dispatched alerts in 5 min
         self.total_alerts_dispatched = 0
         self.dispatched_alerts: list[dict] = []
@@ -96,7 +96,9 @@ class AlertEngine:
         In Mode B, enforces quota (<=3 / 5m) and cooldown (>=15s per type/category).
         All suppressed events are logged and recorded.
         """
-        now = time.time()
+        now = max(self.latest_elapsed_sec, session_elapsed_sec)
+        self.latest_elapsed_sec = now
+        session_elapsed_sec = now
 
         # Check 1: In Mode A, real-time alert is suppressed from UI display
         if self.mode == "A":
@@ -108,6 +110,10 @@ class AlertEngine:
                 reason="mode_a",
                 detail="Chế độ A: Không hiển thị cảnh báo thời gian thực",
             )
+            return None
+
+        if self.muted:
+            self._record_suppression(category, code, message, now, "user_muted", "Alerts disabled by user")
             return None
 
         # Clean up history older than alert_period_seconds (5 minutes)
@@ -128,7 +134,7 @@ class AlertEngine:
             return None
 
         # Check 3: Cooldown check (>= 15 seconds per category)
-        last_time_cat = self.last_alert_time_by_category.get(category, 0.0)
+        last_time_cat = self.last_alert_time_by_category.get(category, float("-inf"))
         cat_elapsed = now - last_time_cat
         if cat_elapsed < settings.cooldown_seconds:
             remaining = settings.cooldown_seconds - cat_elapsed
@@ -142,24 +148,8 @@ class AlertEngine:
             )
             return None
 
-        # Check 4: Cooldown check (>= 15 seconds per alert code)
-        last_time_code = self.last_alert_time_by_code.get(code, 0.0)
-        code_elapsed = now - last_time_code
-        if code_elapsed < settings.cooldown_seconds:
-            remaining = settings.cooldown_seconds - code_elapsed
-            self._record_suppression(
-                category=category,
-                code=code,
-                message=message,
-                session_elapsed_sec=session_elapsed_sec,
-                reason="cooldown_active",
-                detail=f"Thời gian hồi mã '{code}' chưa đủ ({code_elapsed:.1f}s < {settings.cooldown_seconds}s, còn {remaining:.1f}s)",
-            )
-            return None
-
         # Pass all checks -> Fire alert
         self.last_alert_time_by_category[category] = now
-        self.last_alert_time_by_code[code] = now
         self.alert_history.append(now)
         self.total_alerts_dispatched += 1
 

@@ -32,15 +32,20 @@ metrics_calculator = SpeechMetricsCalculator()
 async def interview_websocket_endpoint(websocket: WebSocket):
     await websocket.accept()
     session: InterviewSession | None = None
+    sample_rate = settings.audio_sample_rate
+    bytes_per_sec = sample_rate * 2
     vad_accumulator = UtteranceAccumulator(
+        sample_rate=sample_rate,
         min_speech_duration_sec=settings.silero_min_speech_sec,
         silence_duration_sec=settings.vad_silence_duration_sec,
-        speech_start_chunks=1,
+        speech_start_chunks=settings.vad_speech_start_chunks,
     )
     session_id = str(uuid.uuid4())[:8]
     pending_audio: dict | None = None
     voiced_spans: list[tuple[float, float]] = []
-    audio_end = 0.0
+    samples_received = 0
+    audio_offset_sec = None
+    reported_audio_drift_sec = 0.0
     send_lock = asyncio.Lock()
     ticker = None
     decoder = None
@@ -70,7 +75,7 @@ async def interview_websocket_endpoint(websocket: WebSocket):
                 await send_event("wpm_update", session.current_wpm())
 
     async def deliver(job, result, error):
-        if not session or not session.is_active:
+        if not session:
             return
         if error:
             logger.warning("STT failed for segment %s (final=%s): %s", job['id'], job['final'], type(error).__name__)
@@ -79,7 +84,7 @@ async def interview_websocket_endpoint(websocket: WebSocket):
                 session.record_stt_failure(job['id'], job['owned_start'], job['end'], type(error).__name__)
             await send_event("error", {"code": "STT_FAILED", "message": "Không nhận dạng được đoạn âm thanh vừa rồi; hệ thống vẫn tiếp tục ghi nhận các câu sau.", "segment_id": job['id']})
             if job['final']:
-                await send_event("speech_segment", {"segment_id": job['id'], "revision": job['revision'], "is_final": True, "transcript": "", "timestamp": job['owned_start'], "speech_start_sec": job['owned_start'], "speech_end_sec": job['end'], "duration_sec": 0, "word_count": 0, "wpm": 0, "fillers": []})
+                await send_event("speech_segment", {"segment_id": job['id'], "revision": job['revision'], "is_final": True, "transcript": "", "timestamp": job['owned_start'], "speech_start_sec": job['owned_start'], "speech_end_sec": job['end'], "duration_sec": 0, "word_count": 0, "wpm": None, "fillers": []})
             return
         try:
             timed = [(word, stamp) for word, stamp in timed_words(result, job['offset'])
@@ -108,7 +113,7 @@ async def interview_websocket_endpoint(websocket: WebSocket):
         else:
             recorded = None
             segment = {"timestamp": job['end'], "transcript": text, "duration_sec": job['duration'],
-                       "word_count": len(timed), "wpm": session.current_wpm()['wpm'] or 0,
+                       "word_count": len(timed), "wpm": session.current_wpm()['wpm'],
                        "fillers": analysis.fillers_found}
         segment.update(segment_id=job['id'], revision=job['revision'], is_final=job['final'],
                        word_timestamps=[{"word": word, "timestamp_sec": stamp} for word, stamp in timed])
@@ -122,13 +127,13 @@ async def interview_websocket_endpoint(websocket: WebSocket):
         revision += 1
         decoder.submit({"id": segment_id, "revision": revision, "final": final,
                         "wav": wav, "duration": duration, "end": segment_end,
-                        "offset": segment_end - pcm_length / 32000,
+                        "offset": segment_end - pcm_length / bytes_per_sec,
                         "owned_start": ownership_start, "continuation_from": continuation_from, "spans": list(voiced_spans)})
         # Jobs are immutable snapshots; subsequent audio belongs to another revision.
 
     try:
         try:
-            silero = SileroVad(16000)
+            silero = SileroVad(sample_rate)
         except Exception:
             logger.exception("Silero VAD failed to load")
             await send_event("error", {"code": "VAD_UNAVAILABLE", "message": "Speech detector unavailable. Please restart the backend."})
@@ -152,14 +157,23 @@ async def interview_websocket_endpoint(websocket: WebSocket):
                     await send_event("error", {"code": "AUDIO_SESSION_MISMATCH", "message": "Audio metadata does not match an active session."})
                     continue
                 audio_info = metadata.get("data") or {}
-                if audio_info.get("encoding") != "pcm_s16le" or audio_info.get("sample_rate_hz") != 16000 or audio_info.get("channels") != 1 or audio_info.get("byte_length") != len(pcm_data):
+                if audio_info.get("encoding") != "pcm_s16le" or audio_info.get("sample_rate_hz") != sample_rate or audio_info.get("channels") != 1 or audio_info.get("byte_length") != len(pcm_data):
                     await send_event("error", {"code": "INVALID_AUDIO_METADATA", "message": "Audio metadata does not match the PCM16 payload."})
                     continue
-                chunk_duration = len(pcm_data) / 32000
-                # Client timestamp marks emission of this audio chunk, not STT completion.
-                end = max(audio_end, min(session.elapsed_sec, metadata["timestamp_ms"] / 1000 - session.start_time))
-                start = max(audio_end, end - chunk_duration)
-                audio_end = end
+                if len(pcm_data) % 2:
+                    await send_event("error", {"code": "INVALID_AUDIO_METADATA", "message": "PCM16 requires complete samples."})
+                    continue
+                chunk_duration = len(pcm_data) / bytes_per_sec
+                received_sec = session.elapsed_sec
+                if audio_offset_sec is None:
+                    audio_offset_sec = max(0.0, received_sec - chunk_duration)
+                start = audio_offset_sec + samples_received / sample_rate
+                samples_received += len(pcm_data) // 2
+                end = audio_offset_sec + samples_received / sample_rate
+                drift_sec = received_sec - end
+                if drift_sec - reported_audio_drift_sec > settings.audio_gap_threshold_sec:
+                    session.record_system_issue("AUDIO_GAP", "Audio delivery gap detected; missing audio is not synthesized.")
+                    reported_audio_drift_sec = drift_sec
                 voiced = silero.probability(pcm_data) >= settings.silero_threshold
                 if voiced:
                     voiced_spans.append((start, end))
@@ -172,7 +186,7 @@ async def interview_websocket_endpoint(websocket: WebSocket):
                     # WAV may trim trailing silence: offset must use original buffer length.
                     enqueue(wav_bytes, duration_sec, True, before_length + len(pcm_data))
                     voiced_spans.clear()
-                    continuation_from = segment_id if (before_length + len(pcm_data)) / 32000 >= vad_accumulator.max_segment_sec else None
+                    continuation_from = segment_id if (before_length + len(pcm_data)) / bytes_per_sec >= vad_accumulator.max_segment_sec else None
                     ownership_start = end
                     segment_id = str(uuid.uuid4())
                     revision = 0
@@ -180,10 +194,10 @@ async def interview_websocket_endpoint(websocket: WebSocket):
                 elif not voiced and not vad_accumulator.is_speaking:
                     voiced_spans.clear()
                 elif voiced and vad_accumulator.is_speaking and end - last_partial_at >= 1.0:
-                    duration = vad_accumulator.voiced_samples / 16000
+                    duration = vad_accumulator.voiced_samples / sample_rate
                     if duration >= settings.silero_min_speech_sec:
                         pcm = bytes(vad_accumulator.buffer)
-                        enqueue(pcm16_to_wav(pcm, 16000), duration, False, len(pcm))
+                        enqueue(pcm16_to_wav(pcm, sample_rate), duration, False, len(pcm))
                         last_partial_at = end
 
             # Handle Text: JSON control & vision events
@@ -207,16 +221,17 @@ async def interview_websocket_endpoint(websocket: WebSocket):
                 data = payload.get("data") or {}
 
                 if msg_type == "start_session":
+                    if session is not None:
+                        await send_event("error", {"code": "SESSION_ALREADY_STARTED", "message": "Session already started."})
+                        continue
                     requested_session_id = payload.get("session_id")
                     if not isinstance(requested_session_id, str) or not requested_session_id.strip():
                         await send_event("error", {"code": "INVALID_SESSION_ID", "message": "start_session requires a non-empty session_id."})
                         continue
                     session_id = requested_session_id
                     mode = data.get("mode", payload.get("mode", "B"))
-                    if session is not None:
-                        await send_event("error", {"code": "SESSION_ALREADY_STARTED", "message": "Session already started."})
-                        continue
                     session = InterviewSession(session_id=session_id, mode=mode)
+                    session.alert_engine.muted = data.get("alerts_enabled", True) is False
                     ticker = asyncio.create_task(tick_wpm())
                     await send_event("session_started", {
                         "session_id": session.session_id,
@@ -230,7 +245,7 @@ async def interview_websocket_endpoint(websocket: WebSocket):
                         is_deviated = bool(data.get("is_deviated", payload.get("is_deviated", False)))
                         yaw = float(data.get("yaw", payload.get("yaw", 0.0)))
                         pitch = float(data.get("pitch", payload.get("pitch", 0.0)))
-                        face_detected = bool(data.get("face_detected", payload.get("face_detected", True)))
+                        face_detected = bool(data.get("face_detected", payload.get("face_detected", False)))
                         landmarks_reliable = bool(data.get("landmarks_reliable", payload.get("landmarks_reliable", face_detected)))
                         raw_dev_sec = data.get("deviation_seconds", payload.get("deviation_seconds"))
                         deviation_seconds = float(raw_dev_sec) if raw_dev_sec is not None else None
@@ -242,9 +257,17 @@ async def interview_websocket_endpoint(websocket: WebSocket):
                             face_detected=face_detected,
                             landmarks_reliable=landmarks_reliable,
                             deviation_seconds=deviation_seconds,
+                            preset=data.get("preset"),
+                            thresholds=data.get("thresholds"),
                         )
                         if alert:
                             await send_event("realtime_alert", alert)
+
+                elif msg_type == "set_alerts_enabled":
+                    if session and session.is_active and isinstance(data.get("enabled"), bool):
+                        session.alert_engine.muted = not data["enabled"]
+                    else:
+                        await send_event("error", {"code": "INVALID_ALERTS_ENABLED", "message": "enabled must be boolean in an active session."})
 
                 elif msg_type == "audio_chunk":
                     if pending_audio is not None:
@@ -263,7 +286,15 @@ async def interview_websocket_endpoint(websocket: WebSocket):
                     if remaining:
                         wav_bytes, duration_sec, _ = remaining
                         enqueue(wav_bytes, duration_sec, True, before_length)
-                    await asyncio.wait_for(decoder.drain(), timeout=60)
+                    try:
+                        await asyncio.wait_for(decoder.drain(), timeout=60)
+                    except asyncio.TimeoutError:
+                        unfinished = decoder.pending_jobs()
+                        await decoder.close()
+                        if session:
+                            for job in unfinished:
+                                session.replace_timed_segment(job['id'], [], [])
+                                session.record_stt_failure(job['id'], job['owned_start'], job['end'], "STT_TIMEOUT")
 
                     if session:
                         summary = session.generate_summary()

@@ -14,7 +14,7 @@ Do not install dependencies or start services just to make a documentation check
 | `python -m evaluation.agent_harness.run_eval validate-manifest` | root | Manifest schema | Stdlib; offline; NOT_READY task can still be schema-valid |
 | `python -m evaluation.agent_harness.run_eval smoke-test --quiet` | root | Synthetic evaluation infrastructure | Stdlib; offline, no output files requested; not agent-effectiveness evidence |
 | `python -m unittest discover -s tests -p test_audio_metrics.py -v` | backend | Audio accumulation, resampling/metrics | Installed backend dependencies; no services; memory-only audio |
-| `python -m unittest discover -s tests -p test_alert_engine.py -v` | backend | A/B behavior, cooldown, quota, timeline | Dependencies; no services; mocked clock and memory session |
+| `python -m unittest discover -s tests -p test_alert_engine.py -v` | backend | A/B behavior, cooldown, quota, timeline | Dependencies; no services; explicit session time and memory session |
 | `python -m unittest discover -s tests -p test_sliding_window.py -v` | backend | Head deviation/calibration window | Dependencies; no services; synthetic metrics |
 | `python -m unittest discover -s tests -p test_vision_gating.py -v` | backend | Missing/unreliable landmarks and gaze completeness | Dependencies; no services |
 | `python -m unittest discover -s tests -p test_rolling_wpm.py -v` | backend | Rolling window, silence, timing | Dependencies; no services; mocked clock |
@@ -22,7 +22,8 @@ Do not install dependencies or start services just to make a documentation check
 | `python -m unittest discover -s tests -p test_n16_n18_sync.py -v` | backend | Delayed/out-of-order speech, partial report | Dependencies; no services; mocked clock |
 | `python -m unittest discover -s tests -p test_recommendations.py -v` | backend | Summary recommendation rules | Dependencies; no services |
 | `python -m unittest discover -s tests -p test_silero_vad.py -v` | backend | Real local ONNX noise rejection/state, mocked WebSocket STT | NumPy, ONNX Runtime, bundled model, FastAPI/httpx; TestClient in-process, no listener; STT patched; native CPU/memory use |
-| `python -m unittest discover -s tests -v` | backend | All nine inspected test modules | Same local dependencies/model; no external API used by inspected tests; Python bytecode caches may be written |
+| `python -m unittest discover -s tests -p test_n35_n37_eval.py -v` | backend | N35 label/consent validation, N36 filler P/R/F1 & WPM MAE, N37 P50/P95 math | Stdlib + backend `SpeechMetricsCalculator`; no services, audio files, or external calls |
+| `python -m unittest discover -s tests -v` | backend | All inspected test modules | Same local dependencies/model; no external API used by inspected tests; Python bytecode caches may be written |
 | `.\node_modules\.bin\tsc.cmd --noEmit` | frontend (PowerShell) | Type-level frontend regressions (`tsconfig.json` uses `strict: false`) | Existing node_modules; offline, no emitted JS; no test script installed |
 | `npm run build` | frontend | TypeScript plus Vite production bundle (`vite.config.ts` uses `@vitejs/plugin-react` only) | Existing dependencies; writes gitignored `dist/`; does not prove browser interactions |
 
@@ -96,3 +97,22 @@ In a UTF-8 console (`sys.stdout.encoding == 'utf-8'`), the plain invocation also
 succeeds; `-X utf8` enforces UTF-8 per process without changing global encoding
 settings or application code. Manifest schema success still does not make the
 example task `READY`.
+
+## Phase 2 offline regressions (2026-11-25)
+
+`python -X utf8 -m unittest discover -s tests -p test_phase2_metrics.py -v`
+from backend covers nullable vs measured-zero metrics, final delivery during drain,
+partial summary on timeout, active/queued cancellation metadata, PCM clock skew
++/-5 s and delivery gaps, session-clock alerts, WebSocket mute synchronization,
+vision edges, irregular intervals, no-face default, preset metadata and capped
+capture tail. Uses synthetic in-memory PCM, mocked VAD/STT, and in-process
+TestClient (no listener, paid calls or model downloads). New gap settings are
+positive validated env values and forwarded by Compose; no Compose was run.
+
+Frontend typecheck and production build pass locally. Build writes ignored dist/
+and warns about a JS chunk over 500 kB; browser interaction is not established.
+Historical N36/N37 captures remain unchanged and require separate re-evaluation.
+
+Final Phase 2 check: `python -X utf8 -m unittest discover -s tests -q` passed
+**78 tests** (1.395 s, exit 0), including 14 Phase 2 regressions. Typecheck
+and production build passed; these are local checks, not live integration.

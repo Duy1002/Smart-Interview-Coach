@@ -273,7 +273,7 @@ export function App() {
       gaze_contact_percentage: null,
       fillers: {
         total_count: totalFillers,
-        rate_per_min: totalSpeakingSec > 0 ? Math.round((totalFillers / (totalSpeakingSec / 60)) * 10) / 10 : 0,
+        rate_per_min: totalSpeakingSec > 0 ? Math.round((totalFillers / (totalSpeakingSec / 60)) * 10) / 10 : null,
         ratio_pct: totalWords > 0 ? Math.round((totalFillers / totalWords) * 1000) / 10 : null,
         breakdown: fillerBreakdown,
         instances: fillerInstances,

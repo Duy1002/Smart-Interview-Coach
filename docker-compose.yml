@@ -35,6 +35,8 @@ services:
       - STT_BASE_URL=http://model-service:8091
       - STT_MODEL=gipformer-1.5
       - WPM_WINDOW_SEC=${WPM_WINDOW_SEC:-7}
+      - AUDIO_GAP_THRESHOLD_SEC=${AUDIO_GAP_THRESHOLD_SEC:-1.0}
+      - VISION_MAX_GAP_SEC=${VISION_MAX_GAP_SEC:-1.0}
       - SILERO_THRESHOLD=${SILERO_THRESHOLD:-0.5}
       - SILERO_MIN_SPEECH_SEC=${SILERO_MIN_SPEECH_SEC:-0.12}
       - TARGET_WPM_MIN=110.0
@@ -42,7 +44,7 @@ services:
       - COOLDOWN_SECONDS=15.0
       - MAX_ALERTS_PER_PERIOD=3
       - LLM_API_BASE_URL=${LLM_API_BASE_URL:-https://api.xah.io/v1}
-      - LLM_MODEL=${LLM_MODEL:-mainnewnol/gpt-oss-120b}
+      - LLM_MODEL=${LLM_MODEL:-vantoanbk57/deepseek-v4.1-flash}
       - LLM_API_KEYS=${LLM_API_KEYS:-}
       - LLM_MAX_TOKENS=${LLM_MAX_TOKENS:-2048}
       - LLM_TIMEOUT_SEC=${LLM_TIMEOUT_SEC:-30}

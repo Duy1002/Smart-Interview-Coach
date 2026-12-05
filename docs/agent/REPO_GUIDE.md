@@ -54,8 +54,7 @@ user study to four team members. No enforced CODEOWNERS policy was found.
   concerns without copying secrets or changing security policy under a docs task.
 - `README.md` and `README-RUN-FRONTEND.md` now align with Compose port `8008`,
   `LLM_API_KEYS`, and the WebSocket envelope in [API contract](../api-contract.md);
-  `backend/app/config.py` still retains an unused `GEMINI_API_KEY` field and UI V1
-  `Dashboard.tsx` retains an older gaze caveat. See [open decisions](../assumptions.md).
+  UI V1 `Dashboard.tsx` retains an older gaze caveat. See [open decisions](../assumptions.md).
 
 ## Commands and durable context
 
