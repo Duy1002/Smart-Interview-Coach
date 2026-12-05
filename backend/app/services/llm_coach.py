@@ -29,6 +29,15 @@ class LLMCoachService:
                     keys.append(k)
         return keys
 
+    def get_backup_api_keys(self) -> list[str]:
+        keys = []
+        if settings.llm_backup_api_keys:
+            for k in settings.llm_backup_api_keys.split(","):
+                k = k.strip()
+                if k and k not in keys:
+                    keys.append(k)
+        return keys
+
     async def generate_followup(
         self,
         current_question: str,
@@ -39,7 +48,7 @@ class LLMCoachService:
         """
         Analyze current question & candidate's spoken transcript,
         and generate a single sharp follow-up question.
-        Falls over between available API keys if one fails.
+        Falls over between available API keys, then backup provider/model, then smart fallback.
         """
         keys = self.get_api_keys(custom_api_key)
         cleaned_answer = candidate_answer.strip()
@@ -53,7 +62,7 @@ class LLMCoachService:
                 "reasoning": "Câu trả lời quá ngắn, nhắc người dùng chia sẻ thêm.",
             }
 
-        # Try calling LLM (configured model / OpenAI-compatible API) with key failover
+        # 1. Try primary LLM provider with key failover
         if keys:
             result_text, used_model, key_masked = await self._call_openai_compatible_api(
                 api_keys=keys,
@@ -70,7 +79,30 @@ class LLMCoachService:
                     "key_used": key_masked,
                 }
 
-        # Smart Fallback Engine (runs when no API key or all keys error out)
+        # 2. Try backup LLM provider/model (e.g. Gemini OpenAI-compatible or Groq)
+        backup_keys = self.get_backup_api_keys()
+        backup_url = settings.llm_backup_api_base_url.strip()
+        backup_model = settings.llm_backup_model.strip()
+        if backup_keys and backup_url and backup_model:
+            logger.info("Primary LLM unavailable; failing over to backup model %s...", backup_model)
+            result_text, used_model, key_masked = await self._call_openai_compatible_api(
+                api_keys=backup_keys,
+                current_question=current_question,
+                candidate_answer=cleaned_answer,
+                scenario=scenario,
+                api_base_url=backup_url,
+                model_name=backup_model,
+            )
+            if result_text:
+                return {
+                    "success": True,
+                    "followup_question": result_text,
+                    "source": "openai_compatible_backup",
+                    "model": used_model,
+                    "key_used": key_masked,
+                }
+
+        # 3. Smart Fallback Engine (runs when all providers fail or no API keys are configured)
         fallback_q = self._smart_fallback(
             current_question=current_question,
             candidate_answer=cleaned_answer,
@@ -89,6 +121,8 @@ class LLMCoachService:
         current_question: str,
         candidate_answer: str,
         scenario: str,
+        api_base_url: str | None = None,
+        model_name: str | None = None,
     ) -> tuple[str | None, str | None, str | None]:
         """Call OpenAI-compatible chat completions API with automatic key failover."""
         role_desc = (
@@ -116,20 +150,21 @@ Nhiệm vụ của bạn là lắng nghe câu trả lời của ứng viên cho 
 
 Hãy đưa ra 1 câu hỏi tiếp nối duy nhất."""
 
-        url = f"{self.api_base_url}/chat/completions"
-        model_name = settings.llm_model
+        base_url = (api_base_url or self.api_base_url).rstrip("/")
+        url = f"{base_url}/chat/completions"
+        target_model = model_name or settings.llm_model
 
         async with httpx.AsyncClient(timeout=self.timeout_sec) as client:
             for idx, key in enumerate(api_keys):
                 masked_key = f"{key[:7]}...{key[-4:]}"
-                logger.info(f"Attempting LLM generation with key #{idx+1} ({masked_key})...")
+                logger.info(f"Attempting LLM generation ({target_model}) with key #{idx+1} ({masked_key})...")
                 
                 headers = {
                     "Authorization": f"Bearer {key}",
                     "Content-Type": "application/json",
                 }
                 payload = {
-                    "model": model_name,
+                    "model": target_model,
                     "messages": [
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": user_content},
@@ -150,8 +185,8 @@ Hãy đưa ra 1 câu hỏi tiếp nối duy nhất."""
                             
                             # Validation: Ensure it's a valid question
                             if len(clean_text) >= 15 and (clean_text.endswith("?") or clean_text.endswith(".")):
-                                logger.info(f"Successfully generated follow-up with key #{idx+1} ({masked_key})")
-                                return clean_text, model_name, masked_key
+                                logger.info(f"Successfully generated follow-up ({target_model}) with key #{idx+1} ({masked_key})")
+                                return clean_text, target_model, masked_key
                             else:
                                 logger.warning(f"Key #{idx+1} returned incomplete output: '{clean_text}'")
                     else:

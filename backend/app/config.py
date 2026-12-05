@@ -54,6 +54,9 @@ class Settings(BaseModel):
     llm_api_base_url: str = os.getenv("LLM_API_BASE_URL", "https://api.xah.io/v1")
     llm_model: str = os.getenv("LLM_MODEL", "mainnewnol/gpt-oss-120b")
     llm_api_keys: str = os.getenv("LLM_API_KEYS", "")
+    llm_backup_api_base_url: str = os.getenv("LLM_BACKUP_API_BASE_URL", "")
+    llm_backup_model: str = os.getenv("LLM_BACKUP_MODEL", "")
+    llm_backup_api_keys: str = os.getenv("LLM_BACKUP_API_KEYS", "")
     llm_max_tokens: int = Field(default=int(os.getenv("LLM_MAX_TOKENS", "2048")), gt=0)
     llm_timeout_sec: float = Field(default=float(os.getenv("LLM_TIMEOUT_SEC", "30")), gt=0)
     # Kept for backward compatibility if needed
