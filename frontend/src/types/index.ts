@@ -23,6 +23,7 @@ export interface ScenarioSummary {
   title: string;
   description: string;
   target_role: string;
+  category?: string;
   icon: string;
   question_count: number;
 }

@@ -107,10 +107,8 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [currentIdx, setCurrentIdx] = useState(0);
   const [elapsed, setElapsed] = useState(0);
-  const [showSubtitle, setShowSubtitle] = useState(false);
   const [showHint, setShowHint] = useState(false);
   const [followupQuestion, setFollowupQuestion] = useState<string | null>(null);
-  const [followupSource, setFollowupSource] = useState<string | null>(null);
   const [ttsEnabled, setTtsEnabled] = useState(true);
   const [isAiSpeaking, setIsAiSpeaking] = useState(false);
   const [isTtsLoading, setIsTtsLoading] = useState(false);
@@ -316,7 +314,6 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
   // Clear active follow-up & hint popover & mark a new answer turn when advancing to a new interview question
   useEffect(() => {
     setFollowupQuestion(null);
-    setFollowupSource(null);
     setShowHint(false);
     onQuestionChange?.(currentIdx);
     if (!ttsEnabled) {
@@ -514,7 +511,6 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
         handedOffToTts = ttsEnabled;
         setShowHint(false);
         setFollowupQuestion(res.followup_question);
-        setFollowupSource(res.model?.replace('models/', '') || res.source || 'AI');
       }
     } catch {
       // Keep calm
@@ -755,16 +751,12 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
                   className="text-xs font-medium px-2.5 py-0.5 rounded-md inline-flex items-center gap-1.5"
                 >
                   <Bot size={12} />
-                  <span>
-                    Câu hỏi đào sâu
-                    {followupSource ? ` (${followupSource})` : ''}
-                  </span>
+                  <span>Câu hỏi đào sâu</span>
                 </span>
                 <button
                   type="button"
                   onClick={() => {
                     setFollowupQuestion(null);
-                    setFollowupSource(null);
                   }}
                   style={{
                     backgroundColor: 'var(--studio-surface-subtle)',
@@ -970,72 +962,6 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
             </div>
           </div>
         </div>
-
-        {/* 3. SUBTITLE STREAM (Aligned to camera width) */}
-        {!showSubtitle ? (
-          <div
-            style={{
-              backgroundColor: 'var(--studio-surface)',
-              borderColor: 'var(--studio-border)',
-            }}
-            className="w-full max-w-[720px] rounded-xl border px-4 py-2 flex items-center justify-between text-xs"
-          >
-            <span style={{ color: 'var(--studio-text-secondary)' }}>
-              Đang ghi nhận lời nói ({transcripts.length} đoạn)
-            </span>
-            <button
-              type="button"
-              onClick={() => setShowSubtitle(true)}
-              style={{ color: 'var(--studio-badge-text)' }}
-              className="font-medium hover:underline text-xs"
-            >
-              Hiện phụ đề
-            </button>
-          </div>
-        ) : (
-          <div
-            style={{
-              backgroundColor: 'var(--studio-surface)',
-              borderColor: 'var(--studio-border)',
-            }}
-            className="w-full max-w-[720px] rounded-xl border p-3.5 space-y-1.5"
-          >
-            <div className="flex items-center justify-between text-xs">
-              <span style={{ color: 'var(--studio-text-secondary)' }} className="font-medium">
-                Phụ đề trực tiếp ({transcripts.length} đoạn)
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowSubtitle(false)}
-                style={{ color: 'var(--studio-text-muted)' }}
-                className="text-xs hover:text-[var(--studio-text)]"
-              >
-                Ẩn phụ đề
-              </button>
-            </div>
-
-            <div className="min-h-[36px] flex items-center">
-              {transcripts.length > 0 ? (
-                <p
-                  style={{ color: 'var(--studio-text)' }}
-                  className="text-sm leading-relaxed"
-                >
-                  “{transcripts[transcripts.length - 1].transcript}”
-                  {transcripts[transcripts.length - 1].is_final === false && (
-                    <span className="ml-2 text-xs opacity-60">Đang nhận dạng…</span>
-                  )}
-                </p>
-              ) : (
-                <p
-                  style={{ color: 'var(--studio-text-muted)' }}
-                  className="text-xs"
-                >
-                  Hãy bắt đầu trả lời, phụ đề sẽ hiển thị tại đây.
-                </p>
-              )}
-            </div>
-          </div>
-        )}
       </main>
 
       {/* 4. BOTTOM ACTION BAR */}

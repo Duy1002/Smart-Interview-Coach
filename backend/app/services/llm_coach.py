@@ -6,6 +6,7 @@ import logging
 from typing import Any
 import httpx
 from app.config import settings
+from app.core.questions import get_scenario_by_id
 
 logger = logging.getLogger("llm_coach")
 
@@ -125,11 +126,13 @@ class LLMCoachService:
         model_name: str | None = None,
     ) -> tuple[str | None, str | None, str | None]:
         """Call OpenAI-compatible chat completions API with automatic key failover."""
-        role_desc = (
-            "Tech Lead / Chuyên gia Trí tuệ Nhân tạo phỏng vấn vị trí AI Intern"
-            if scenario == "ai_intern"
-            else "Trưởng phòng Tuyển dụng & Phát triển Nhân tài (HR Leader)"
-        )
+        sc = get_scenario_by_id(scenario)
+        if sc and sc.interviewer_persona:
+            role_desc = sc.interviewer_persona
+        elif sc:
+            role_desc = f"Chuyên gia phỏng vấn cho vị trí {sc.target_role} ({sc.title})"
+        else:
+            role_desc = "Trưởng phòng Tuyển dụng & Phát triển Nhân tài (HR Leader)"
 
         system_prompt = f"""Bạn là một {role_desc}.
 Nhiệm vụ của bạn là lắng nghe câu trả lời của ứng viên cho câu hỏi hiện tại, sau đó đưa ra DUY NHẤT 1 câu hỏi tiếp nối (follow-up question) hoàn chỉnh.
@@ -245,6 +248,64 @@ Hãy đưa ra 1 câu hỏi tiếp nối duy nhất."""
                 return "Trong các dự án AI bạn vừa nêu, bài toán nào khiến bạn gặp nhiều thách thức nhất về mặt kỹ thuật và bạn đã giải quyết ra sao?"
 
             return "Bạn có thể giải thích rõ hơn về kiến trúc mô hình hoặc giải pháp kỹ thuật cốt lõi mà bạn đã lựa chọn không?"
+
+        elif scenario == "ic_design":
+            if any(w in q_lower for w in ["blocking", "non-blocking", "latch"]):
+                if any(w in ans_lower for w in ["race", "tuần tự", "flip-flop", "default", "else"]):
+                    return "Khi mô tả một khối mạch tổ hợp phức tạp bằng khối always, ngoài việc bổ sung nhánh default hay else, bạn thường khởi tạo giá trị mặc định đầu khối như thế nào để đảm bảo không sinh latch?"
+                return "Nếu lỡ sinh ra một inferred latch trong thiết kế ASIC hoặc FPGA, nó sẽ gây ra rủi ro gì về mặt timing và kiểm chứng mạch?"
+
+            if any(w in q_lower for w in ["setup", "hold"]):
+                if any(w in ans_lower for w in ["buffer", "delay", "skew", "giảm xung", "tần số"]):
+                    return "Giả sử trên một đường dữ liệu giữa hai Flip-Flop bị vi phạm Hold Time ngay cả sau khi CTS, kỹ sư Back-end hoặc RTL có thể phối hợp điều chỉnh những yếu tố nào?"
+                return "Theo công thức kiểm tra Setup Time, độ trễ clock skew dương giữa Flip-Flop nhận và Flip-Flop phát sẽ làm tăng hay giảm biên độ an toàn?"
+
+            if any(w in q_lower for w in ["cdc", "clock domain", "metastability", "xung nhịp"]):
+                if any(w in ans_lower for w in ["gray", "fifo", "handshake", "2-ff", "hai tầng"]):
+                    return "Vì sao trong Asynchronous FIFO khi truyền con trỏ đọc và ghi giữa hai miền xung nhịp lại bắt buộc phải chuyển từ mã nhị phân sang mã Gray?"
+                return "Với bộ đồng bộ hai tầng Flip-Flop cho tín hiệu đơn bit, nếu tần số xung nhịp rất cao thì làm thế nào để giảm xác suất lỗi MTBF do Metastability?"
+
+            if any(w in q_lower for w in ["gdsii", "cmos", "công suất", "synthesis", "rtl đến"]):
+                if any(w in ans_lower for w in ["cts", "leakage", "dynamic", "drc", "lvs"]):
+                    return "Trong các công nghệ bán dẫn tiên tiến dưới 28nm, kỹ thuật nào như Clock Gating hay Power Gating thường được dùng để giảm công suất động và dòng rò tĩnh?"
+                return "Ở bước Synthesis, ngoài tập tin RTL và thư viện cell chuẩn, công cụ tổng hợp cần thêm tập tin ràng buộc nào (ví dụ SDC) để tối ưu đúng yêu cầu?"
+
+            if any(w in q_lower for w in ["star", "fpga", "bo mạch", "đồ án"]):
+                return "Trong đồ án đó, bạn đã xây dựng testbench tự kiểm chứng (self-checking) hay xem waveform thủ công để xác nhận mạch hoạt động đúng ở các trường hợp biên?"
+
+            if any(w in q_lower for w in ["giới thiệu", "bản thân", "điện tử viễn thông", "lý do"]):
+                return "Trong các mảng của thiết kế vi mạch như RTL Design, Verification hay Physical Design, kỹ năng hoặc môn học nào ở trường khiến bạn tự tin nhất?"
+
+            return "Bạn có thể trình bày rõ hơn về cách bạn kiểm chứng thiết kế và đánh giá các ràng buộc timing trong bài toán vừa rồi không?"
+
+        elif scenario == "backend_intern":
+            if any(w in q_lower for w in ["rest", "stateless", "put", "patch", "idempotency", "thanh toán"]):
+                if any(w in ans_lower for w in ["idempotency", "uuid", "redis", "header", "key"]):
+                    return "Khi lưu Idempotency Key trong Redis hoặc Database, bạn sẽ thiết lập thời gian sống TTL và xử lý trường hợp hai request giống hệt nhau đến song song tại cùng một mili-giây như thế nào?"
+                return "Ngoài cặp mã lỗi 401 và 403, bạn thường trả về HTTP status code nào khi API vượt quá giới hạn tần suất request hoặc dữ liệu đầu vào không hợp lệ?"
+
+            if any(w in q_lower for w in ["index", "b-tree", "n cộng 1", "sql"]):
+                if any(w in ans_lower for w in ["leftmost", "join", "eager", "batch", "hàm", "like"]):
+                    return "Giả sử bạn có Composite Index trên hai cột là trạng thái và ngày tạo, vậy truy vấn chỉ lọc theo ngày tạo có tận dụng được cây Index này không và vì sao?"
+                return "Khi dùng lệnh EXPLAIN ANALYZE để kiểm tra một câu truy vấn chạy chậm, bạn thường nhìn vào những thông số nào để biết truy vấn có đang quét toàn bảng hay không?"
+
+            if any(w in q_lower for w in ["acid", "transaction", "locking", "tồn kho", "flash sale"]):
+                if any(w in ans_lower for w in ["pessimistic", "optimistic", "for update", "version", "lock"]):
+                    return "Nếu lượng truy cập Flash Sale tăng quá cao khiến khóa hàng trên Database bị nghẽn cổ chai, bạn có phương án nào đưa việc giữ chỗ tồn kho lên Redis hoặc hàng đợi bất đồng bộ không?"
+                return "Ở mức cô lập mặc định Repeatable Read của MySQL InnoDB so với Read Committed của PostgreSQL, sự khác biệt lớn nhất khi đọc dữ liệu đồng thời là gì?"
+
+            if any(w in q_lower for w in ["cache", "redis", "penetration", "stampede", "avalanche"]):
+                if any(w in ans_lower for w in ["bloom", "mutex", "jitter", "ttl", "null", "singleflight"]):
+                    return "Khi cập nhật dữ liệu trong Database với mô hình Cache-Aside, bạn chọn cập nhật lại giá trị trong Cache hay xóa Cache đi, và vì sao cách còn lại dễ gây sai lệch dữ liệu hơn?"
+                return "Nếu một máy chủ Redis bị mất kết nối đột ngột trong giờ cao điểm, hệ thống Backend của bạn cần cơ chế gì để tránh toàn bộ lưu lượng đổ sập xuống Database?"
+
+            if any(w in q_lower for w in ["star", "deadlock", "hiệu năng", "sự cố"]):
+                return "Sau khi xử lý dứt điểm sự cố hiệu năng đó, bạn đã thêm chỉ số giám sát hay bài kiểm thử nào để đảm bảo lỗi tương tự không tái diễn khi triển khai tính năng mới?"
+
+            if any(w in q_lower for w in ["giới thiệu", "bản thân", "framework"]):
+                return "Trong các dự án Backend bạn vừa chia sẻ, phần thiết kế nào về cơ sở dữ liệu hoặc xử lý đồng thời khiến bạn tốn nhiều công sức tối ưu nhất?"
+
+            return "Nếu lưu lượng người dùng vào hệ thống của bạn tăng gấp mười lần trong thời gian ngắn, theo bạn thành phần nào ở tầng Backend sẽ nghẽn đầu tiên và bạn xử lý ra sao?"
 
         else:  # general_hr
             if "bất đồng" in q_lower or "xung đột" in q_lower or "nhóm" in q_lower:

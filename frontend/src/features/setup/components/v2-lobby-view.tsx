@@ -1,15 +1,18 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Camera,
   Check,
   ChevronDown,
+  ChevronRight,
   Compass,
   Info,
   Mic,
   RefreshCw,
+  Search,
   UserCheck,
   Wifi,
+  X,
   Zap,
   Shield,
 } from 'lucide-react';
@@ -202,6 +205,43 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
   }, [streamReady, isMediaPipeReady, startVideoTracking, stopVideoTracking]);
 
   const selectedSc = scenarios.find((s) => s.id === selectedScenario);
+  const [isScenarioModalOpen, setIsScenarioModalOpen] = useState(false);
+  const [scenarioSearch, setScenarioSearch] = useState('');
+  const [scenarioCategory, setScenarioCategory] = useState<string>('all');
+
+  useEffect(() => {
+    if (!isScenarioModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsScenarioModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isScenarioModalOpen]);
+
+  const scenarioCategories = useMemo(() => {
+    const unique = new Set<string>();
+    scenarios.forEach((s) => {
+      if (s.category) unique.add(s.category);
+    });
+    return ['all', ...Array.from(unique)];
+  }, [scenarios]);
+
+  const filteredScenarios = useMemo(() => {
+    const q = scenarioSearch.trim().toLowerCase();
+    return scenarios.filter((sc) => {
+      const catMatch = scenarioCategory === 'all' || (sc.category || 'Khác') === scenarioCategory;
+      if (!catMatch) return false;
+      if (!q) return true;
+      return (
+        sc.title.toLowerCase().includes(q) ||
+        sc.target_role.toLowerCase().includes(q) ||
+        sc.description.toLowerCase().includes(q) ||
+        (sc.category || '').toLowerCase().includes(q)
+      );
+    });
+  }, [scenarios, scenarioCategory, scenarioSearch]);
 
   // Pre-fetch Question 1 audio silently while candidate is calibrating on Setup screen
   useEffect(() => {
@@ -539,7 +579,7 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
             }}
             className="rounded-xl border p-4 space-y-3"
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span style={{ color: 'var(--studio-text)' }} className="text-xs font-semibold">
                 Bước 1 · Chọn kịch bản phỏng vấn
               </span>
@@ -551,48 +591,90 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
               </span>
             </div>
 
-            <div className="space-y-2">
-              {scenarios.map((sc) => {
-                const isSelected = sc.id === selectedScenario;
-                return (
-                  <button
-                    key={sc.id}
-                    type="button"
-                    onClick={() => onScenarioChange(sc.id)}
-                    style={{
-                      backgroundColor: isSelected ? 'var(--studio-surface-hover)' : 'var(--studio-surface-subtle)',
-                      borderColor: isSelected ? 'var(--studio-accent)' : 'var(--studio-border)',
-                    }}
-                    className="w-full text-left p-3 rounded-lg transition-colors border flex items-center justify-between gap-3"
-                  >
-                    <div className="min-w-0">
-                      <h3
-                        style={{ color: 'var(--studio-text)' }}
-                        className="text-sm font-semibold leading-snug"
-                      >
-                        {sc.title}
-                      </h3>
+            {selectedSc ? (
+              <button
+                type="button"
+                onClick={() => setIsScenarioModalOpen(true)}
+                style={{
+                  backgroundColor: 'var(--studio-surface-subtle)',
+                  borderColor: 'var(--studio-accent)',
+                }}
+                className="w-full text-left p-3.5 rounded-xl border transition-colors hover:bg-[var(--studio-surface-hover)] space-y-2"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 space-y-1">
+                    {selectedSc.category && (
                       <span
-                        style={{ color: 'var(--studio-text-muted)' }}
-                        className="text-xs block truncate mt-0.5"
+                        style={{
+                          backgroundColor: 'var(--studio-surface)',
+                          borderColor: 'var(--studio-border)',
+                          color: 'var(--studio-accent)',
+                        }}
+                        className="inline-block px-2 py-0.5 rounded-md border text-[10px] font-bold"
                       >
-                        {sc.target_role}
+                        {selectedSc.category}
                       </span>
-                    </div>
-
-                    <div
-                      style={{
-                        borderColor: isSelected ? 'var(--studio-accent)' : 'var(--studio-border-strong)',
-                        backgroundColor: isSelected ? 'var(--studio-accent)' : 'transparent',
-                      }}
-                      className="h-4 w-4 rounded-full border flex items-center justify-center text-white shrink-0"
+                    )}
+                    <h3
+                      style={{ color: 'var(--studio-text)' }}
+                      className="text-sm font-semibold leading-snug"
                     >
-                      {isSelected && <Check size={10} strokeWidth={3} />}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+                      {selectedSc.title}
+                    </h3>
+                    <span
+                      style={{ color: 'var(--studio-text-muted)' }}
+                      className="text-xs block truncate"
+                    >
+                      {selectedSc.target_role}
+                    </span>
+                  </div>
+
+                  <span
+                    style={{
+                      backgroundColor: 'var(--studio-surface)',
+                      borderColor: 'var(--studio-border)',
+                      color: 'var(--studio-text)',
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold shrink-0"
+                  >
+                    <span>Đổi ({scenarios.length})</span>
+                    <ChevronRight size={13} />
+                  </span>
+                </div>
+
+                {selectedSc.description && (
+                  <p
+                    style={{ color: 'var(--studio-text-secondary)' }}
+                    className="text-xs leading-relaxed line-clamp-2"
+                  >
+                    {selectedSc.description}
+                  </p>
+                )}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setIsScenarioModalOpen(true)}
+                disabled={scenarios.length === 0}
+                style={{
+                  backgroundColor: 'var(--studio-surface-subtle)',
+                  borderColor: 'var(--studio-border-strong)',
+                }}
+                className="w-full text-left p-3.5 rounded-xl border border-dashed transition-colors hover:border-[var(--studio-accent)] flex items-center justify-between gap-3 disabled:opacity-50"
+              >
+                <div>
+                  <p style={{ color: 'var(--studio-text)' }} className="text-sm font-semibold">
+                    Chọn kịch bản phỏng vấn
+                  </p>
+                  <p style={{ color: 'var(--studio-text-muted)' }} className="text-xs mt-0.5">
+                    {scenarios.length > 0
+                      ? `Chọn trong ${scenarios.length} chuyên ngành & vị trí hiện có`
+                      : 'Đang tải danh sách kịch bản...'}
+                  </p>
+                </div>
+                <ChevronRight size={16} style={{ color: 'var(--studio-accent)' }} />
+              </button>
+            )}
           </div>
 
           {/* Step 3: Feedback Mode */}
@@ -668,6 +750,197 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
           </div>
         </div>
       </div>
+
+      {/* SCENARIO PICKER MODAL (Hick's Law: Categorized & Searchable) */}
+      {isScenarioModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Chọn kịch bản phỏng vấn"
+          onClick={() => setIsScenarioModalOpen(false)}
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              backgroundColor: 'var(--studio-surface)',
+              borderColor: 'var(--studio-border)',
+            }}
+            className="w-full max-w-2xl rounded-2xl border shadow-2xl overflow-hidden flex flex-col max-h-[85vh]"
+          >
+            {/* Modal Header */}
+            <div
+              style={{ borderColor: 'var(--studio-border)' }}
+              className="px-5 py-4 border-b flex items-center justify-between gap-3"
+            >
+              <div className="flex items-center gap-2.5">
+                <h2 style={{ color: 'var(--studio-text)' }} className="text-base font-bold">
+                  Chọn kịch bản phỏng vấn
+                </h2>
+                <span
+                  style={{
+                    backgroundColor: 'var(--studio-surface-subtle)',
+                    borderColor: 'var(--studio-border)',
+                    color: 'var(--studio-text-secondary)',
+                  }}
+                  className="px-2 py-0.5 rounded-full border text-[11px] font-['JetBrains_Mono',monospace]"
+                >
+                  {scenarios.length} bộ câu hỏi
+                </span>
+              </div>
+              <button
+                type="button"
+                aria-label="Đóng"
+                title="Đóng"
+                onClick={() => setIsScenarioModalOpen(false)}
+                style={{ color: 'var(--studio-text-muted)' }}
+                className="p-1.5 rounded-lg hover:bg-[var(--studio-surface-hover)] hover:text-[var(--studio-text)] transition-colors"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {/* Search & Category Filter */}
+            <div
+              style={{ borderColor: 'var(--studio-border)' }}
+              className="px-5 py-3 border-b space-y-2.5"
+            >
+              <div className="relative">
+                <Search
+                  size={14}
+                  style={{ color: 'var(--studio-text-muted)' }}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                />
+                <input
+                  type="search"
+                  autoFocus
+                  value={scenarioSearch}
+                  onChange={(e) => setScenarioSearch(e.target.value)}
+                  placeholder="Tìm ngành, vị trí hoặc kỹ năng (VD: Backend, Vi mạch, AI, HR)..."
+                  style={{
+                    backgroundColor: 'var(--studio-surface-subtle)',
+                    borderColor: 'var(--studio-border)',
+                    color: 'var(--studio-text)',
+                  }}
+                  className="w-full pl-9 pr-3 py-2 rounded-xl border text-xs outline-none focus:border-[var(--studio-accent)]"
+                />
+              </div>
+
+              {scenarioCategories.length > 2 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {scenarioCategories.map((cat) => {
+                    const isActive = scenarioCategory === cat;
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setScenarioCategory(cat)}
+                        style={{
+                          backgroundColor: isActive ? 'var(--studio-accent)' : 'var(--studio-surface-subtle)',
+                          color: isActive ? '#FFFFFF' : 'var(--studio-text-secondary)',
+                          borderColor: isActive ? 'var(--studio-accent)' : 'var(--studio-border)',
+                        }}
+                        className="px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors"
+                      >
+                        {cat === 'all' ? 'Tất cả' : cat}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Scenario Cards Grid */}
+            <div className="p-5 overflow-y-auto">
+              {filteredScenarios.length > 0 ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {filteredScenarios.map((sc) => {
+                    const isSelected = sc.id === selectedScenario;
+                    return (
+                      <button
+                        key={sc.id}
+                        type="button"
+                        onClick={() => {
+                          onScenarioChange(sc.id);
+                          setScenarioSearch('');
+                          setIsScenarioModalOpen(false);
+                        }}
+                        style={{
+                          backgroundColor: isSelected
+                            ? 'var(--studio-surface-hover)'
+                            : 'var(--studio-surface-subtle)',
+                          borderColor: isSelected ? 'var(--studio-accent)' : 'var(--studio-border)',
+                        }}
+                        className={cn(
+                          'text-left p-3.5 rounded-xl border transition-all space-y-2 flex flex-col justify-between hover:border-[var(--studio-accent)]',
+                          isSelected && 'ring-1 ring-blue-500/40'
+                        )}
+                      >
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              style={{ color: 'var(--studio-accent)' }}
+                              className="text-[10px] font-bold uppercase tracking-wider"
+                            >
+                              {sc.category || 'Chuyên ngành'}
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <span
+                                style={{ color: 'var(--studio-text-muted)' }}
+                                className="text-[10px] font-['JetBrains_Mono',monospace]"
+                              >
+                                {sc.question_count} câu
+                              </span>
+                              <div
+                                style={{
+                                  borderColor: isSelected
+                                    ? 'var(--studio-accent)'
+                                    : 'var(--studio-border-strong)',
+                                  backgroundColor: isSelected ? 'var(--studio-accent)' : 'transparent',
+                                }}
+                                className="h-4 w-4 rounded-full border flex items-center justify-center text-white shrink-0"
+                              >
+                                {isSelected && <Check size={10} strokeWidth={3} />}
+                              </div>
+                            </div>
+                          </div>
+
+                          <h3
+                            style={{ color: 'var(--studio-text)' }}
+                            className="text-sm font-semibold leading-snug"
+                          >
+                            {sc.title}
+                          </h3>
+
+                          <p
+                            style={{ color: 'var(--studio-text-muted)' }}
+                            className="text-[11px] font-medium truncate"
+                          >
+                            {sc.target_role}
+                          </p>
+                        </div>
+
+                        {sc.description && (
+                          <p
+                            style={{ color: 'var(--studio-text-secondary)' }}
+                            className="text-xs leading-relaxed line-clamp-2 pt-1"
+                          >
+                            {sc.description}
+                          </p>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p style={{ color: 'var(--studio-text-muted)' }} className="text-xs text-center py-8">
+                  Không tìm thấy kịch bản phù hợp với “{scenarioSearch}”.
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
