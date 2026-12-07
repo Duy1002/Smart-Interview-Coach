@@ -47,20 +47,19 @@ class TestVisionGating(unittest.TestCase):
         """Rule: Infer deviation and evaluate alert only when landmarks are reliable and duration >= 5s."""
         session = InterviewSession(session_id="test_sess_reliable", mode="B")
 
-        alert = session.record_vision_metric(
-            is_deviated=True,
-            yaw=30.0,
-            pitch=15.0,
-            face_detected=True,
-            landmarks_reliable=True,
-            deviation_seconds=5.0,
-        )
+        alert = None
+        for t in range(6):
+            alert = session.record_vision_metric(
+                is_deviated=True, yaw=30.0, pitch=15.0,
+                face_detected=True, landmarks_reliable=True,
+                deviation_seconds=999.0, timestamp=float(t),
+            )
 
         self.assertIsNotNone(alert)
         self.assertEqual(alert["category"], "vision")
         self.assertEqual(alert["code"], "HEAD_DEVIATED")
-        self.assertEqual(session.total_vision_frames, 1)
-        self.assertEqual(session.deviated_vision_frames, 1)
+        self.assertEqual(session.total_vision_frames, 6)
+        self.assertEqual(session.deviated_vision_frames, 6)
         self.assertEqual(session.unmeasurable_vision_frames, 0)
         self.assertTrue(session.is_currently_deviated)
 
@@ -94,9 +93,10 @@ class TestVisionGating(unittest.TestCase):
         session = InterviewSession(session_id="test_sess_summary", mode="B")
 
         # 5 valid frames: non-deviated
-        for _ in range(5):
+        for t in range(5):
             session.record_vision_metric(
                 is_deviated=False,
+                timestamp=float(t),
                 yaw=2.0,
                 pitch=1.0,
                 face_detected=True,
@@ -104,9 +104,10 @@ class TestVisionGating(unittest.TestCase):
             )
 
         # 10 unmeasurable frames (lost face / dark)
-        for _ in range(10):
+        for t in range(5, 15):
             session.record_vision_metric(
                 is_deviated=False,
+                timestamp=float(t),
                 yaw=0.0,
                 pitch=0.0,
                 face_detected=False,
