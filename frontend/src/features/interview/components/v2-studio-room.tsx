@@ -72,6 +72,27 @@ interface V2StudioRoomProps {
   onQuestionChange?: (questionIndex: number) => void;
 }
 
+const MAX_FOLLOWUPS_PER_QUESTION = 2;
+let hasCompletedLiveOnboarding = false;
+
+const LIVE_ONBOARDING_STEPS = [
+  {
+    title: '1. AI đặt câu hỏi & Gợi ý trả lời',
+    description:
+      'AI sẽ đọc to câu hỏi. Bạn cứ nhìn thẳng camera và trả lời tự nhiên — nếu bí ý có thể bấm nút "Gợi ý trả lời" ngay phía trên câu hỏi để xem nhanh vài ý chính.',
+  },
+  {
+    title: '2. Thu âm tự động · Không cần bấm nút',
+    description:
+      'Hệ thống tự thu liên tục để tính tốc độ nói chuẩn xác. Nhãn ở góc trên bên trái khung hình sẽ báo "Đã ghi nhận lời nói" sau mỗi đoạn bạn nói.',
+  },
+  {
+    title: '3. Hỏi sâu thêm hoặc Chuyển câu',
+    description:
+      'Trả lời xong, bạn có thể bấm "Hỏi sâu thêm" (tối đa 2 lần mỗi câu) để AI đào sâu, hoặc bấm "Câu tiếp theo" / phím Space để sang câu mới.',
+  },
+];
+
 export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
   const {
     questions,
@@ -109,6 +130,13 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
   const [elapsed, setElapsed] = useState(0);
   const [showHint, setShowHint] = useState(false);
   const [followupQuestion, setFollowupQuestion] = useState<string | null>(null);
+  const [followupCount, setFollowupCount] = useState(0);
+  const [questionStartTranscriptCount, setQuestionStartTranscriptCount] = useState(0);
+  const [justCapturedSpeech, setJustCapturedSpeech] = useState(false);
+  const prevTranscriptCountRef = useRef(transcripts.length);
+  const [onboardingStep, setOnboardingStep] = useState<number | null>(() =>
+    hasCompletedLiveOnboarding ? null : 0
+  );
   const [ttsEnabled, setTtsEnabled] = useState(true);
   const [isAiSpeaking, setIsAiSpeaking] = useState(false);
   const [isTtsLoading, setIsTtsLoading] = useState(false);
@@ -170,7 +198,13 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
       const cachedUrl = getCachedSpeechUrl(clean);
       if (cachedUrl || preferFullWav) {
         const url = cachedUrl || (await ensureSpeechUrl(clean, controller.signal));
-        if (controller.signal.aborted || !url) return;
+        if (controller.signal.aborted) return;
+        if (!url) {
+          setIsTtsLoading(false);
+          setIsAiSpeaking(false);
+          onAiSpeakingChange?.(false);
+          return;
+        }
         const audio = new Audio(url);
         ttsAudioRef.current = audio;
         audio.onended = finishPlaybackWithEchoGuard;
@@ -182,7 +216,13 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
 
       // 2. Streaming path for dynamic AI follow-ups: 1.35s jitter pre-buffer + micro-fade prevents CPU underruns
       const { response, sampleRate } = await fetchSpeechStream(clean, controller.signal);
-      if (controller.signal.aborted || !response.body) return;
+      if (controller.signal.aborted) return;
+      if (!response.body) {
+        setIsTtsLoading(false);
+        setIsAiSpeaking(false);
+        onAiSpeakingChange?.(false);
+        return;
+      }
 
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AudioCtx({ sampleRate });
@@ -314,6 +354,8 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
   // Clear active follow-up & hint popover & mark a new answer turn when advancing to a new interview question
   useEffect(() => {
     setFollowupQuestion(null);
+    setFollowupCount(0);
+    setQuestionStartTranscriptCount(transcripts.length);
     setShowHint(false);
     onQuestionChange?.(currentIdx);
     if (!ttsEnabled) {
@@ -323,10 +365,27 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentIdx]);
 
-  // Auto-speak active question (full WAV from disk cache, 0% stutter) or dynamic follow-up (buffered stream)
+  // Brief visual confirmation whenever a speech segment is captured (no distracting subtitle text)
+  useEffect(() => {
+    if (transcripts.length > prevTranscriptCountRef.current) {
+      setJustCapturedSpeech(true);
+      const timer = window.setTimeout(() => setJustCapturedSpeech(false), 1600);
+      prevTranscriptCountRef.current = transcripts.length;
+      return () => window.clearTimeout(timer);
+    }
+    prevTranscriptCountRef.current = transcripts.length;
+  }, [transcripts.length]);
+
+  const finishOnboarding = () => {
+    hasCompletedLiveOnboarding = true;
+    setOnboardingStep(null);
+  };
+
+  // Auto-speak active question (wait until first-time 3-step guide finishes)
   const activeSpokenText = followupQuestion || questions[currentIdx]?.text || '';
   const isStaticQuestion = !followupQuestion;
   useEffect(() => {
+    if (onboardingStep !== null) return;
     if (!ttsEnabled) {
       stopSpeaking(true);
       return;
@@ -335,7 +394,7 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
       void speakText(activeSpokenText, isStaticQuestion);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeSpokenText, isStaticQuestion, ttsEnabled]);
+  }, [activeSpokenText, isStaticQuestion, ttsEnabled, onboardingStep]);
   const [isLoadingFollowup, setIsLoadingFollowup] = useState(false);
   const [cameraError, setCameraError] = useState(false);
   const [micSilentSeconds, setMicSilentSeconds] = useState(0);
@@ -478,39 +537,43 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
   let ambientBoxShadow = '0 16px 40px rgba(0,0,0,0.3)';
   let ambientInnerGlow = 'none';
 
-  // Only illuminate border when AlertEngine emits a rate-limited activeAlert in Mode B ("no news is good news")
-  if (alertsEnabled && activeAlert) {
-    if (activeAlert.category === 'vision') {
-      // Soft Rose Glow for sustained head pose deviation
-      ambientBorderColor = '#f43f5e';
-      ambientBoxShadow = '0 0 28px rgba(244, 63, 94, 0.35)';
-      ambientInnerGlow = 'inset 0 0 36px rgba(244, 63, 94, 0.18)';
-    } else {
-      // Soft Amber Glow for speech alerts (WPM fast/slow or filler burst)
-      ambientBorderColor = '#f59e0b';
-      ambientBoxShadow = '0 0 28px rgba(245, 158, 11, 0.35)';
-      ambientInnerGlow = 'inset 0 0 36px rgba(245, 158, 11, 0.18)';
-    }
+  // Ambient Peripheral Cues (Calm Technology: responds immediately to live pacing/gaze deviations in Mode B, completely off in Mode A)
+  if (alertsEnabled && (activeAlert?.category === 'vision' || isEyeDeviated)) {
+    // Soft Rose Glow for head pose deviation
+    ambientBorderColor = '#f43f5e';
+    ambientBoxShadow = '0 0 28px rgba(244, 63, 94, 0.35)';
+    ambientInnerGlow = 'inset 0 0 36px rgba(244, 63, 94, 0.18)';
+  } else if (alertsEnabled && (activeAlert?.category === 'speech' || isSpeakingFast || isSpeakingSlow)) {
+    // Soft Amber Glow for fast/slow speech pace or filler burst
+    ambientBorderColor = '#f59e0b';
+    ambientBoxShadow = '0 0 28px rgba(245, 158, 11, 0.35)';
+    ambientInnerGlow = 'inset 0 0 36px rgba(245, 158, 11, 0.18)';
   }
+
+  const currentTurnTranscripts = transcripts.slice(questionStartTranscriptCount);
+  const currentTurnAnswer = currentTurnTranscripts.map((t) => t.transcript).join(' ').trim();
+  const currentTurnWords = currentTurnAnswer ? currentTurnAnswer.split(/\s+/).length : 0;
+  const canRequestFollowup =
+    Boolean(currentQ) && !isLoadingFollowup && followupCount < MAX_FOLLOWUPS_PER_QUESTION && currentTurnWords >= 2;
 
   // Followup LLM: immediately lock mic while waiting for AI so silence/chatter doesn't pollute WPM/transcript
   const handleFollowup = async () => {
-    if (!currentQ || isLoadingFollowup) return;
+    if (!canRequestFollowup || !currentQ) return;
     stopSpeaking(false);
     setIsLoadingFollowup(true);
     onAiSpeakingChange?.(true);
     let handedOffToTts = false;
     try {
-      const fullAnswer = transcripts.map((t) => t.transcript).join(' ');
       const res = await generateFollowup({
         current_question: currentQ.text,
-        candidate_answer: fullAnswer,
+        candidate_answer: currentTurnAnswer,
         scenario,
       });
       if (res.followup_question) {
         handedOffToTts = ttsEnabled;
         setShowHint(false);
         setFollowupQuestion(res.followup_question);
+        setFollowupCount((c) => c + 1);
       }
     } catch {
       // Keep calm
@@ -878,88 +941,74 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
               className="w-full h-full object-cover transform -scale-x-100"
             />
 
-            {/* Over-video HUD: Micro Level góc trên bên trái */}
-            <div className="absolute top-3 left-3 z-20 flex items-center gap-2 bg-black/60 backdrop-blur-md px-3 py-1 rounded-full border border-white/10 text-xs text-white">
-              <Mic size={13} className={audioLevel > 15 ? 'text-emerald-400' : 'text-slate-400'} />
-              <AudioVisualizer level={audioLevel} isRecording={isConnected} />
+            {/* Over-video HUD: Single Unified Mic + Status Pill (Calm Technology: 1 focal anchor at top-left) */}
+            <div className="absolute top-3 left-3 z-20">
+              {isLoadingFollowup ? (
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-['JetBrains_Mono',monospace] bg-indigo-950/85 text-indigo-300 px-3 py-1 rounded-full border border-indigo-500/40 backdrop-blur-md">
+                  <RefreshCw size={12} className="animate-spin" />
+                  AI đang nghĩ câu hỏi · Tạm ngắt mic
+                </span>
+              ) : isAiSpeaking ? (
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-['JetBrains_Mono',monospace] bg-sky-950/85 text-sky-300 px-3 py-1 rounded-full border border-sky-500/40 backdrop-blur-md">
+                  <Volume2 size={12} className="animate-pulse" />
+                  AI đang hỏi · Tạm ngắt mic
+                </span>
+              ) : justCapturedSpeech ? (
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-['JetBrains_Mono',monospace] bg-cyan-950/90 text-cyan-300 px-3 py-1 rounded-full border border-cyan-500/50 backdrop-blur-md transition-all">
+                  <Check size={12} />
+                  Đã ghi nhận lời nói
+                </span>
+              ) : (
+                <div className="inline-flex items-center gap-2 bg-black/60 backdrop-blur-md px-3 py-1 rounded-full border border-white/10 text-[11px] font-['JetBrains_Mono',monospace] text-white">
+                  <Mic size={13} className={audioLevel > 15 ? 'text-emerald-400' : 'text-slate-400'} />
+                  <AudioVisualizer level={audioLevel} isRecording={isConnected} />
+                  <span className="text-slate-200">
+                    Đang nghe
+                  </span>
+                </div>
+              )}
             </div>
 
-            {/* Over-video HUD: Tốc độ WPM góc trên bên phải (Chỉ hiển thị ở Mode B - Cảnh báo) */}
-            {alertsEnabled && (
+            {/* Over-video HUD: Exception-only Speed Alert (Mode B only; hidden when within normal pace) */}
+            {alertsEnabled && latestWpm !== null && (isSpeakingFast || isSpeakingSlow) && (
               <div
                 className={`absolute top-3 right-3 z-20 flex items-center gap-1.5 text-xs font-['JetBrains_Mono',monospace] backdrop-blur-md px-3 py-1 rounded-full border transition-all ${
                   isSpeakingFast
                     ? 'bg-amber-950/85 border-amber-500 text-amber-300'
-                    : isSpeakingSlow
-                      ? 'bg-sky-950/85 border-sky-500 text-sky-300'
-                      : 'bg-black/60 border-white/10 text-white'
+                    : 'bg-sky-950/85 border-sky-500 text-sky-300'
                 }`}
               >
-                <Gauge
-                  size={13}
-                  className={
-                    isSpeakingFast
-                      ? 'text-amber-400'
-                      : isSpeakingSlow
-                        ? 'text-sky-400'
-                        : 'text-emerald-400'
-                  }
-                />
-                <span>{latestWpm !== null ? `${latestWpm} WPM · ${wpmWindowSec}s` : `— · ${wpmEmptyLabel}`}</span>
-                {isSpeakingFast && <span className="text-[10px] font-bold text-amber-400 ml-1">(Hơi nhanh)</span>}
-                {isSpeakingSlow && <span className="text-[10px] font-bold text-sky-300 ml-1">(Hơi chậm)</span>}
+                <Gauge size={13} className={isSpeakingFast ? 'text-amber-400' : 'text-sky-400'} />
+                <span>{latestWpm} từ/phút</span>
+                <span className="text-[10px] font-bold ml-0.5">
+                  {isSpeakingFast ? '(Hơi nhanh)' : '(Hơi chậm)'}
+                </span>
               </div>
             )}
 
-            {/* Over-video HUD: Filler Word Tag (Chỉ hiển thị ở Mode B, tự ẩn sau 2.5s) */}
+            {/* Over-video HUD: Filler Word Tag (Mode B only, auto-hides after 2.5s) */}
             {alertsEnabled && recentFillerInfo && (
               <div className="absolute top-12 right-3 z-20 animate-fade-in flex items-center gap-1.5 text-xs font-['JetBrains_Mono',monospace] bg-amber-950/90 border border-amber-500 text-amber-300 backdrop-blur-md px-3 py-1 rounded-full shadow-lg">
                 <span>⚡ Từ đệm: "{recentFillerInfo.word}"</span>
               </div>
             )}
 
-            {/* Over-video HUD: Trạng thái phía dưới */}
-            <div className="absolute bottom-3 left-3 right-3 z-20 flex items-center justify-between pointer-events-none">
-              <div className="flex items-center gap-2 pointer-events-auto">
-                {/* Chỉ báo hướng mặt theo thời gian thực chỉ hiện ở Mode B */}
-                {alertsEnabled && (
-                  <span
-                    className={`text-xs px-3 py-1 rounded-xl backdrop-blur-md font-['JetBrains_Mono',monospace] border transition-all ${!landmarksReliable
+            {/* Over-video HUD: Exception-only Gaze Alert (Mode B only; hidden when looking at camera) */}
+            {alertsEnabled && (!landmarksReliable || isEyeDeviated) && (
+              <div className="absolute bottom-3 left-3 z-20">
+                <span
+                  className={`text-xs px-3 py-1 rounded-xl backdrop-blur-md font-['JetBrains_Mono',monospace] border transition-all ${
+                    !landmarksReliable
                       ? 'bg-amber-950/80 text-amber-300 border-amber-800'
-                      : isEyeDeviated
-                        ? 'bg-rose-950/80 text-rose-300 border-rose-800'
-                        : 'bg-black/60 text-white border-white/10'
-                      }`}
-                  >
-                    {!landmarksReliable
-                      ? `⚠ Chưa nhận rõ khuôn mặt${trackingStatusMessage ? `: ${trackingStatusMessage.replace(/^Tạm thời không đo được:?\s*/i, '')}` : ''}`
-                      : isEyeDeviated
-                        ? `⚠ Đang quay mặt đi (${deviationSeconds.toFixed(1)}s/${triggerSec.toFixed(0)}s)`
-                        : '✓ Đang nhìn vào camera'}
-                  </span>
-                )}
+                      : 'bg-rose-950/80 text-rose-300 border-rose-800'
+                  }`}
+                >
+                  {!landmarksReliable
+                    ? `⚠ Chưa nhận rõ khuôn mặt${trackingStatusMessage ? `: ${trackingStatusMessage.replace(/^Tạm thời không đo được:?\s*/i, '')}` : ''}`
+                    : `⚠ Đang quay mặt đi (${deviationSeconds.toFixed(1)}s/${triggerSec.toFixed(0)}s)`}
+                </span>
               </div>
-
-              {/* Minimal Listening / Mic-Gate Status Pill */}
-              <div className="pointer-events-auto flex items-center gap-2">
-                {isLoadingFollowup ? (
-                  <span className="text-[11px] font-['JetBrains_Mono',monospace] bg-indigo-950/85 text-indigo-300 px-2.5 py-1 rounded-xl border border-indigo-500/40 flex items-center gap-1.5">
-                    <RefreshCw size={12} className="animate-spin" />
-                    AI đang nghĩ câu hỏi · Tạm ngắt mic
-                  </span>
-                ) : isAiSpeaking ? (
-                  <span className="text-[11px] font-['JetBrains_Mono',monospace] bg-sky-950/85 text-sky-300 px-2.5 py-1 rounded-xl border border-sky-500/40 flex items-center gap-1.5">
-                    <Volume2 size={12} className="animate-pulse" />
-                    AI đang hỏi · Tạm ngắt mic
-                  </span>
-                ) : (
-                  <span className="text-[11px] font-['JetBrains_Mono',monospace] bg-black/60 text-emerald-400 px-2.5 py-1 rounded-xl border border-white/10 flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                    Đang lắng nghe
-                  </span>
-                )}
-              </div>
-            </div>
+            )}
           </div>
         </div>
       </main>
@@ -987,7 +1036,7 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
             variant="outline"
             size="lg"
             onClick={handleFollowup}
-            disabled={isLoadingFollowup || transcripts.length === 0}
+            disabled={!canRequestFollowup}
             icon={isLoadingFollowup ? <RefreshCw size={14} className="animate-spin" /> : undefined}
             style={{
               borderColor: 'var(--studio-border-strong)',
@@ -995,9 +1044,21 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
               color: 'var(--studio-text)',
             }}
             className="h-10 px-4 font-semibold rounded-lg border hover:bg-[var(--studio-surface-hover)] text-xs sm:text-sm"
-            title="Tạo câu hỏi đào sâu dựa trên câu trả lời vừa phát biểu"
+            title={
+              followupCount >= MAX_FOLLOWUPS_PER_QUESTION
+                ? 'Đã đạt tối đa 2 câu hỏi sâu cho câu này — hãy chuyển sang câu tiếp theo'
+                : currentTurnWords < 2
+                  ? 'Hãy trả lời câu hỏi hiện tại trước khi bấm Hỏi sâu thêm'
+                  : 'Tạo câu hỏi đào sâu dựa trên câu trả lời vừa phát biểu'
+            }
           >
-            {isLoadingFollowup ? 'Đang tạo câu hỏi...' : 'Hỏi sâu thêm'}
+            {isLoadingFollowup
+              ? 'Đang tạo câu hỏi...'
+              : followupCount >= MAX_FOLLOWUPS_PER_QUESTION
+                ? 'Đã hỏi sâu (2/2)'
+                : followupCount > 0
+                  ? `Hỏi sâu thêm (${followupCount}/${MAX_FOLLOWUPS_PER_QUESTION})`
+                  : 'Hỏi sâu thêm'}
           </Button>
 
           {currentIdx < questions.length - 1 ? (
@@ -1024,6 +1085,102 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
           )}
         </div>
       </footer>
+
+      {/* FIRST-TIME 3-STEP LIVE ONBOARDING (HCI: Gulf of Execution + Minimal Cognitive Load) */}
+      {onboardingStep !== null && LIVE_ONBOARDING_STEPS[onboardingStep] && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Hướng dẫn nhanh phòng phỏng vấn"
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            style={{
+              backgroundColor: 'var(--studio-surface)',
+              borderColor: 'var(--studio-accent)',
+            }}
+            className="w-full max-w-md rounded-2xl border p-5 space-y-4 shadow-2xl animate-fade-in"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span
+                style={{ color: 'var(--studio-accent)' }}
+                className="text-[11px] font-bold font-['JetBrains_Mono',monospace] uppercase tracking-wider"
+              >
+                Hướng dẫn nhanh ({onboardingStep + 1}/{LIVE_ONBOARDING_STEPS.length})
+              </span>
+              <button
+                type="button"
+                onClick={finishOnboarding}
+                style={{ color: 'var(--studio-text-muted)' }}
+                className="text-xs hover:text-[var(--studio-text)]"
+              >
+                Bỏ qua
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <h3 style={{ color: 'var(--studio-text)' }} className="text-base font-bold">
+                {LIVE_ONBOARDING_STEPS[onboardingStep].title}
+              </h3>
+              <p style={{ color: 'var(--studio-text-secondary)' }} className="text-xs sm:text-sm leading-relaxed">
+                {LIVE_ONBOARDING_STEPS[onboardingStep].description}
+              </p>
+            </div>
+
+            {/* Step dots */}
+            <div className="flex items-center justify-between pt-2">
+              <div className="flex items-center gap-1.5">
+                {LIVE_ONBOARDING_STEPS.map((_, idx) => (
+                  <span
+                    key={idx}
+                    style={{
+                      backgroundColor: idx === onboardingStep ? 'var(--studio-accent)' : 'var(--studio-border-strong)',
+                    }}
+                    className="h-1.5 w-5 rounded-full transition-colors"
+                  />
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2">
+                {onboardingStep > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setOnboardingStep((s) => (s !== null && s > 0 ? s - 1 : 0))}
+                    style={{
+                      borderColor: 'var(--studio-border)',
+                      color: 'var(--studio-text-secondary)',
+                    }}
+                    className="px-3 py-1.5 rounded-lg border text-xs font-medium hover:text-[var(--studio-text)]"
+                  >
+                    Quay lại
+                  </button>
+                )}
+                {onboardingStep < LIVE_ONBOARDING_STEPS.length - 1 ? (
+                  <Button
+                    variant="default"
+                    size="sm"
+                    onClick={() => setOnboardingStep((s) => (s !== null ? s + 1 : 0))}
+                    style={{ backgroundColor: 'var(--studio-accent)' }}
+                    className="text-white px-4"
+                  >
+                    Tiếp theo
+                  </Button>
+                ) : (
+                  <Button
+                    variant="default"
+                    size="sm"
+                    onClick={finishOnboarding}
+                    style={{ backgroundColor: 'var(--studio-accent)' }}
+                    className="text-white px-4"
+                  >
+                    Bắt đầu trả lời
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

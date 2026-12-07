@@ -106,7 +106,7 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
               if (alertsEnabledRef.current) {
                 setActiveAlert(data as RealtimeAlert);
                 if (alertTimeoutRef.current) window.clearTimeout(alertTimeoutRef.current);
-                alertTimeoutRef.current = window.setTimeout(() => setActiveAlert(null), 2500);
+                alertTimeoutRef.current = window.setTimeout(() => setActiveAlert(null), 2000);
               }
             } else if (type === 'session_summary') {
               setTranscripts((data as SessionSummary).transcripts);

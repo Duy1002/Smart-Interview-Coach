@@ -220,6 +220,32 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isScenarioModalOpen]);
 
+  const [pinnedScenarioIds, setPinnedScenarioIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (scenarios.length === 0) return;
+    setPinnedScenarioIds((prev) => {
+      const validIds = prev.filter((id) => scenarios.some((s) => s.id === id));
+      if (validIds.length > 0) {
+        if (selectedScenario && !validIds.includes(selectedScenario) && scenarios.some((s) => s.id === selectedScenario)) {
+          return [selectedScenario, ...validIds.slice(0, 2)];
+        }
+        return validIds;
+      }
+      const initial = scenarios.slice(0, 3).map((s) => s.id);
+      if (selectedScenario && !initial.includes(selectedScenario) && scenarios.some((s) => s.id === selectedScenario)) {
+        return [selectedScenario, ...initial.slice(0, 2)];
+      }
+      return initial;
+    });
+  }, [scenarios, selectedScenario]);
+
+  const quickScenarios = useMemo(() => {
+    return pinnedScenarioIds
+      .map((id) => scenarios.find((s) => s.id === id))
+      .filter((s): s is ScenarioSummary => Boolean(s));
+  }, [scenarios, pinnedScenarioIds]);
+
   const scenarioCategories = useMemo(() => {
     const unique = new Set<string>();
     scenarios.forEach((s) => {
@@ -413,7 +439,7 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="space-y-0.5">
                 <span style={{ color: 'var(--studio-text)' }} className="text-xs font-semibold block">
-                  Bước 2 · Căn chỉnh góc nhìn camera
+                  Bước 1 · Căn chỉnh góc nhìn camera
                 </span>
                 <p style={{ color: 'var(--studio-text-secondary)' }} className="text-xs leading-snug">
                   Ngồi thoải mái, nhìn thẳng vào webcam rồi bấm <strong>Ghim tư thế</strong> nếu muốn cố định góc ngồi hiện tại.
@@ -482,10 +508,34 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
                       type="button"
                       onClick={handleCalibrate}
                       disabled={!faceDetected}
-                      style={{ borderColor: justCalibrated ? '#10B981' : 'var(--studio-border-strong)', color: justCalibrated ? '#6EE7B7' : 'var(--studio-text)' }}
-                      className="text-[11px] py-0.5 px-2 rounded border bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] transition-colors disabled:opacity-40"
+                      title={
+                        activeSittingPosition === 'custom'
+                          ? 'Đang dùng góc tự đo · Bấm lại để đo góc hiện tại'
+                          : 'Đo và lưu góc đầu hiện tại của bạn làm chuẩn'
+                      }
+                      style={{
+                        backgroundColor: justCalibrated
+                          ? '#065F46'
+                          : activeSittingPosition === 'custom'
+                            ? 'var(--studio-accent)'
+                            : 'var(--studio-surface)',
+                        borderColor: justCalibrated
+                          ? '#10B981'
+                          : activeSittingPosition === 'custom'
+                            ? 'var(--studio-accent)'
+                            : 'var(--studio-border-strong)',
+                        color:
+                          justCalibrated || activeSittingPosition === 'custom'
+                            ? '#FFFFFF'
+                            : 'var(--studio-text)',
+                      }}
+                      className="text-[11px] font-medium py-0.5 px-2.5 rounded border hover:opacity-95 transition-colors disabled:opacity-40"
                     >
-                      {justCalibrated ? '✓ Đã đo' : 'Đo góc hiện tại'}
+                      {justCalibrated
+                        ? '✓ Đã lưu góc'
+                        : activeSittingPosition === 'custom'
+                          ? '✓ Góc tự đo'
+                          : 'Đo góc hiện tại'}
                     </button>
                   </div>
                   <div className="grid grid-cols-3 gap-1.5">
@@ -580,100 +630,90 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
             className="rounded-xl border p-4 space-y-3"
           >
             <div className="flex items-center justify-between gap-2">
-              <span style={{ color: 'var(--studio-text)' }} className="text-xs font-semibold">
-                Bước 1 · Chọn kịch bản phỏng vấn
-              </span>
-              <span
-                style={{ color: 'var(--studio-text-muted)' }}
-                className="text-xs font-['JetBrains_Mono',monospace] tabular-nums"
-              >
-                {questions.length > 0 ? `${questions.length} câu hỏi` : ''}
-              </span>
+              <div className="flex items-center gap-2">
+                <span style={{ color: 'var(--studio-text)' }} className="text-xs font-semibold">
+                  Bước 2 · Chọn kịch bản phỏng vấn
+                </span>
+                {questions.length > 0 && (
+                  <span
+                    style={{ color: 'var(--studio-text-muted)' }}
+                    className="text-[11px] font-['JetBrains_Mono',monospace] tabular-nums"
+                  >
+                    ({questions.length} câu)
+                  </span>
+                )}
+              </div>
+
+              {scenarios.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setIsScenarioModalOpen(true)}
+                  style={{ color: 'var(--studio-accent)' }}
+                  className="inline-flex items-center gap-1 text-xs font-semibold hover:underline shrink-0"
+                >
+                  <span>Xem tất cả ({scenarios.length})</span>
+                  <ChevronRight size={13} />
+                </button>
+              )}
             </div>
 
-            {selectedSc ? (
-              <button
-                type="button"
-                onClick={() => setIsScenarioModalOpen(true)}
-                style={{
-                  backgroundColor: 'var(--studio-surface-subtle)',
-                  borderColor: 'var(--studio-accent)',
-                }}
-                className="w-full text-left p-3.5 rounded-xl border transition-colors hover:bg-[var(--studio-surface-hover)] space-y-2"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0 space-y-1">
-                    {selectedSc.category && (
-                      <span
+            {quickScenarios.length > 0 ? (
+              <div className="space-y-1.5">
+                {quickScenarios.map((sc) => {
+                  const isSelected = sc.id === selectedScenario;
+                  return (
+                    <button
+                      key={sc.id}
+                      type="button"
+                      onClick={() => onScenarioChange(sc.id)}
+                      style={{
+                        backgroundColor: isSelected ? 'var(--studio-surface-hover)' : 'var(--studio-surface-subtle)',
+                        borderColor: isSelected ? 'var(--studio-accent)' : 'var(--studio-border)',
+                      }}
+                      className="w-full text-left px-3 py-2.5 rounded-lg transition-colors border flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <h3
+                            style={{ color: 'var(--studio-text)' }}
+                            className="text-sm font-semibold leading-snug truncate"
+                          >
+                            {sc.title}
+                          </h3>
+                          {sc.category && (
+                            <span
+                              style={{ color: 'var(--studio-text-muted)' }}
+                              className="text-[10px] font-medium shrink-0 hidden sm:inline"
+                            >
+                              · {sc.category}
+                            </span>
+                          )}
+                        </div>
+                        <span
+                          style={{ color: 'var(--studio-text-muted)' }}
+                          className="text-xs block truncate mt-0.5"
+                        >
+                          {sc.target_role}
+                        </span>
+                      </div>
+
+                      <div
                         style={{
-                          backgroundColor: 'var(--studio-surface)',
-                          borderColor: 'var(--studio-border)',
-                          color: 'var(--studio-accent)',
+                          borderColor: isSelected ? 'var(--studio-accent)' : 'var(--studio-border-strong)',
+                          backgroundColor: isSelected ? 'var(--studio-accent)' : 'transparent',
                         }}
-                        className="inline-block px-2 py-0.5 rounded-md border text-[10px] font-bold"
+                        className="h-4 w-4 rounded-full border flex items-center justify-center text-white shrink-0"
                       >
-                        {selectedSc.category}
-                      </span>
-                    )}
-                    <h3
-                      style={{ color: 'var(--studio-text)' }}
-                      className="text-sm font-semibold leading-snug"
-                    >
-                      {selectedSc.title}
-                    </h3>
-                    <span
-                      style={{ color: 'var(--studio-text-muted)' }}
-                      className="text-xs block truncate"
-                    >
-                      {selectedSc.target_role}
-                    </span>
-                  </div>
-
-                  <span
-                    style={{
-                      backgroundColor: 'var(--studio-surface)',
-                      borderColor: 'var(--studio-border)',
-                      color: 'var(--studio-text)',
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold shrink-0"
-                  >
-                    <span>Đổi ({scenarios.length})</span>
-                    <ChevronRight size={13} />
-                  </span>
-                </div>
-
-                {selectedSc.description && (
-                  <p
-                    style={{ color: 'var(--studio-text-secondary)' }}
-                    className="text-xs leading-relaxed line-clamp-2"
-                  >
-                    {selectedSc.description}
-                  </p>
-                )}
-              </button>
+                        {isSelected && <Check size={10} strokeWidth={3} />}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             ) : (
-              <button
-                type="button"
-                onClick={() => setIsScenarioModalOpen(true)}
-                disabled={scenarios.length === 0}
-                style={{
-                  backgroundColor: 'var(--studio-surface-subtle)',
-                  borderColor: 'var(--studio-border-strong)',
-                }}
-                className="w-full text-left p-3.5 rounded-xl border border-dashed transition-colors hover:border-[var(--studio-accent)] flex items-center justify-between gap-3 disabled:opacity-50"
-              >
-                <div>
-                  <p style={{ color: 'var(--studio-text)' }} className="text-sm font-semibold">
-                    Chọn kịch bản phỏng vấn
-                  </p>
-                  <p style={{ color: 'var(--studio-text-muted)' }} className="text-xs mt-0.5">
-                    {scenarios.length > 0
-                      ? `Chọn trong ${scenarios.length} chuyên ngành & vị trí hiện có`
-                      : 'Đang tải danh sách kịch bản...'}
-                  </p>
-                </div>
-                <ChevronRight size={16} style={{ color: 'var(--studio-accent)' }} />
-              </button>
+              <p style={{ color: 'var(--studio-text-muted)' }} className="text-xs py-2">
+                Đang tải danh sách kịch bản...
+              </p>
             )}
           </div>
 
@@ -861,6 +901,10 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
                         key={sc.id}
                         type="button"
                         onClick={() => {
+                          setPinnedScenarioIds((prev) => {
+                            if (prev.includes(sc.id)) return prev;
+                            return [sc.id, ...prev.slice(0, 2)];
+                          });
                           onScenarioChange(sc.id);
                           setScenarioSearch('');
                           setIsScenarioModalOpen(false);

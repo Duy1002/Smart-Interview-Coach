@@ -16,7 +16,9 @@ type LoadState = 'loading' | 'ready' | 'empty' | 'error';
 type Screen = 'welcome' | 'setup' | 'session' | 'report-loading' | 'report-error' | 'dashboard';
 
 export function App() {
-  const [currentStep, setCurrentStep] = useState<Screen>('welcome');
+  const [currentStep, setCurrentStep] = useState<Screen>(() =>
+    window.location.hash === '#setup' ? 'setup' : 'welcome'
+  );
   const reduceMotion = useReducedMotion();
   const [selectedMode, setSelectedMode] = useState<SessionMode>('B');
   const [selectedScenario, setSelectedScenario] = useState('ai_intern');
@@ -47,7 +49,8 @@ export function App() {
   };
 
   useEffect(() => {
-    window.history.replaceState({ screen: 'welcome' }, '', '#welcome');
+    const initialScreen: Screen = window.location.hash === '#setup' ? 'setup' : 'welcome';
+    window.history.replaceState({ screen: initialScreen }, '', `#${initialScreen}`);
     const handleHistoryBack = () => {
       const previous = window.history.state?.screen as Screen | undefined;
       if (currentStepRef.current === 'session') {
@@ -214,6 +217,7 @@ export function App() {
       if (!started) throw new Error('Backend chưa xác nhận bắt đầu phiên. Hãy kiểm tra kết nối rồi thử lại.');
       if (reportTimerRef.current) window.clearTimeout(reportTimerRef.current);
       visionMetricCountRef.current = 0;
+      isAiSpeakingRef.current = false;
       setCompletedHasVisionData(false);
       setCompletedSummary(null);
       setCurrentStep('session');
@@ -224,6 +228,7 @@ export function App() {
   };
 
   const handleFinishInterview = () => {
+    isAiSpeakingRef.current = false;
     stopRecording();
     stopTracking();
     if (!isConnected) {
@@ -310,6 +315,11 @@ export function App() {
   };
   const handleClearSessionData = () => {
     if (reportTimerRef.current) window.clearTimeout(reportTimerRef.current);
+    try {
+      window.localStorage.removeItem('sic_session_history_v1');
+    } catch {
+      // Ignore storage failures
+    }
     setCompletedSummary(null);
     setReportMessage(null);
     setStartError(null);
