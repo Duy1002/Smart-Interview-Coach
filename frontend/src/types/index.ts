@@ -2,7 +2,7 @@ export interface LiveWpm { wpm: number | null; window_sec: number; }
 export type SessionMode = 'A' | 'B';
 
 export interface WebSocketEnvelope<T = unknown> {
-  type: 'start_session' | 'session_started' | 'audio_chunk' | 'vision_metric' | 'speech_segment' | 'realtime_alert' | 'stop_session' | 'session_summary' | 'error' | 'wpm_update';
+  type: 'set_alerts_enabled' | 'start_session' | 'session_started' | 'audio_chunk' | 'vision_metric' | 'speech_segment' | 'realtime_alert' | 'stop_session' | 'session_summary' | 'error' | 'wpm_update';
   session_id: string | null;
   /** Unix epoch timestamp in milliseconds. */
   timestamp_ms: number;
@@ -40,6 +40,7 @@ export interface RealtimeAlert {
 
 export interface SpeechSegment {
   segment_id?: string;
+  question_index?: number;
   revision?: number;
   is_final?: boolean;
   segment_wpm?: number;
@@ -51,7 +52,7 @@ export interface SpeechSegment {
   transcript: string;
   duration_sec: number;
   word_count: number;
-  wpm: number;
+  wpm: number | null;
   fillers: string[];
 }
 
@@ -93,9 +94,13 @@ export interface SessionSummary {
   average_wpm_basis?: string;
   target_wpm_range: [number, number];
   gaze_contact_percentage: number | null;
+  gaze_measured_sec?: number;
+  gaze_deviated_sec?: number;
+  vision_thresholds_used?: Array<{ preset: string | null; thresholds: Record<string, number> | null }>;
+  system_issues?: Array<{ time: number; code: string; message: string; severity: string }>;
   fillers: {
     total_count: number;
-    rate_per_min: number;
+    rate_per_min: number | null;
     ratio_pct?: number | null;
     breakdown: Record<string, number>;
     instances: Array<{ timestamp: number; word: string; related_segment_id?: string }>;

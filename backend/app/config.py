@@ -28,7 +28,7 @@ class Settings(BaseModel):
     target_wpm_min: float = float(os.getenv("TARGET_WPM_MIN", "110.0"))
     target_wpm_max: float = float(os.getenv("TARGET_WPM_MAX", "165.0"))
     wpm_slow_alert_threshold: float = float(os.getenv("WPM_SLOW_THRESHOLD", "90.0"))
-    wpm_fast_alert_threshold: float = float(os.getenv("WPM_FAST_THRESHOLD", "180.0"))
+    wpm_fast_alert_threshold: float = float(os.getenv("WPM_FAST_THRESHOLD", "190.0"))
 
     # Filler Words
     vietnamese_fillers: list[str] = [
@@ -42,6 +42,7 @@ class Settings(BaseModel):
     pitch_threshold_deg: float = 20.0
     deviation_window_sec: float = 6.0
     deviation_trigger_sec: float = 5.0
+    vision_max_gap_sec: float = Field(default=float(os.getenv("VISION_MAX_GAP_SEC", "1.0")), gt=0)
 
     # Alert & Cooldown Control (HCI Week 6 Unified Rules)
     cooldown_seconds: float = float(os.getenv("COOLDOWN_SECONDS", "15.0"))
@@ -58,7 +59,7 @@ class Settings(BaseModel):
     llm_backup_model: str = os.getenv("LLM_BACKUP_MODEL", "")
     llm_backup_api_keys: str = os.getenv("LLM_BACKUP_API_KEYS", "")
     llm_max_tokens: int = Field(default=int(os.getenv("LLM_MAX_TOKENS", "2048")), gt=0)
-    llm_timeout_sec: float = Field(default=float(os.getenv("LLM_TIMEOUT_SEC", "30")), gt=0)
+    llm_timeout_sec: float = Field(default=float(os.getenv("LLM_TIMEOUT_SEC", "8")), gt=0)
     # Kept for backward compatibility if needed
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "")
 

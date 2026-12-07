@@ -70,7 +70,7 @@ async def interview_websocket_endpoint(websocket: WebSocket):
                 await send_event("wpm_update", session.current_wpm())
 
     async def deliver(job, result, error):
-        if not session or not session.is_active:
+        if not session:
             return
         if error:
             logger.warning("STT failed for segment %s (final=%s): %s", job['id'], job['final'], type(error).__name__)
@@ -79,7 +79,7 @@ async def interview_websocket_endpoint(websocket: WebSocket):
                 session.record_stt_failure(job['id'], job['owned_start'], job['end'], type(error).__name__)
             await send_event("error", {"code": "STT_FAILED", "message": "Không nhận dạng được đoạn âm thanh vừa rồi; hệ thống vẫn tiếp tục ghi nhận các câu sau.", "segment_id": job['id']})
             if job['final']:
-                await send_event("speech_segment", {"segment_id": job['id'], "revision": job['revision'], "is_final": True, "transcript": "", "timestamp": job['owned_start'], "speech_start_sec": job['owned_start'], "speech_end_sec": job['end'], "duration_sec": 0, "word_count": 0, "wpm": 0, "fillers": []})
+                await send_event("speech_segment", {"segment_id": job['id'], "revision": job['revision'], "is_final": True, "transcript": "", "timestamp": job['owned_start'], "speech_start_sec": job['owned_start'], "speech_end_sec": job['end'], "duration_sec": 0, "word_count": 0, "wpm": None, "fillers": []})
             return
         try:
             timed = [(word, stamp) for word, stamp in timed_words(result, job['offset'])
@@ -106,13 +106,14 @@ async def interview_websocket_endpoint(websocket: WebSocket):
                 spans,
                 timed_segment_id=job['id'],
                 processed_at_sec=round(session.elapsed_sec, 2),
+                question_index=job.get('question_index'),
             )
             segment = recorded['segment']
         else:
             recorded = None
-            segment = {"timestamp": job['end'], "transcript": text, "duration_sec": job['duration'],
-                       "word_count": len(timed), "wpm": session.current_wpm()['wpm'] or 0,
-                       "fillers": analysis.fillers_found}
+            segment = {"question_index": job.get('question_index', 0), "timestamp": job['end'], "transcript": text,
+                       "duration_sec": job['duration'], "word_count": len(timed),
+                       "wpm": session.current_wpm()['wpm'], "fillers": analysis.fillers_found}
         segment.update(segment_id=job['id'], revision=job['revision'], is_final=job['final'],
                        word_timestamps=[{"word": word, "timestamp_sec": stamp} for word, stamp in timed])
         await send_event("speech_segment", segment)
@@ -126,7 +127,9 @@ async def interview_websocket_endpoint(websocket: WebSocket):
         decoder.submit({"id": segment_id, "revision": revision, "final": final,
                         "wav": wav, "duration": duration, "end": segment_end,
                         "offset": segment_end - pcm_length / 32000,
-                        "owned_start": ownership_start, "continuation_from": continuation_from, "spans": list(voiced_spans)})
+                        "owned_start": ownership_start, "continuation_from": continuation_from,
+                        "spans": list(voiced_spans),
+                        "question_index": session.current_question_index if session else 0})
         # Jobs are immutable snapshots; subsequent audio belongs to another revision.
 
     try:
@@ -212,16 +215,17 @@ async def interview_websocket_endpoint(websocket: WebSocket):
                 data = payload.get("data") or {}
 
                 if msg_type == "start_session":
+                    if session is not None:
+                        await send_event("error", {"code": "SESSION_ALREADY_STARTED", "message": "Session already started."})
+                        continue
                     requested_session_id = payload.get("session_id")
                     if not isinstance(requested_session_id, str) or not requested_session_id.strip():
                         await send_event("error", {"code": "INVALID_SESSION_ID", "message": "start_session requires a non-empty session_id."})
                         continue
                     session_id = requested_session_id
                     mode = data.get("mode", payload.get("mode", "B"))
-                    if session is not None:
-                        await send_event("error", {"code": "SESSION_ALREADY_STARTED", "message": "Session already started."})
-                        continue
                     session = InterviewSession(session_id=session_id, mode=mode)
+                    session.alert_engine.muted = data.get("alerts_enabled", True) is False
                     ticker = asyncio.create_task(tick_wpm())
                     await send_event("session_started", {
                         "session_id": session.session_id,
@@ -235,7 +239,7 @@ async def interview_websocket_endpoint(websocket: WebSocket):
                         is_deviated = bool(data.get("is_deviated", payload.get("is_deviated", False)))
                         yaw = float(data.get("yaw", payload.get("yaw", 0.0)))
                         pitch = float(data.get("pitch", payload.get("pitch", 0.0)))
-                        face_detected = bool(data.get("face_detected", payload.get("face_detected", True)))
+                        face_detected = bool(data.get("face_detected", payload.get("face_detected", False)))
                         landmarks_reliable = bool(data.get("landmarks_reliable", payload.get("landmarks_reliable", face_detected)))
                         raw_dev_sec = data.get("deviation_seconds", payload.get("deviation_seconds"))
                         deviation_seconds = float(raw_dev_sec) if raw_dev_sec is not None else None
@@ -247,13 +251,27 @@ async def interview_websocket_endpoint(websocket: WebSocket):
                             face_detected=face_detected,
                             landmarks_reliable=landmarks_reliable,
                             deviation_seconds=deviation_seconds,
+                            preset=data.get("preset"),
+                            thresholds=data.get("thresholds"),
                         )
                         if alert:
                             await send_event("realtime_alert", alert)
 
+                elif msg_type == "set_alerts_enabled":
+                    if session and session.is_active and isinstance(data.get("enabled"), bool):
+                        session.alert_engine.muted = not data["enabled"]
+                    else:
+                        await send_event("error", {"code": "INVALID_ALERTS_ENABLED", "message": "enabled must be boolean in an active session."})
+
                 elif msg_type == "ai_turn":
                     if session and session.is_active:
                         session.set_ai_turn(bool(data.get("active", payload.get("active", False))))
+
+                elif msg_type == "set_question":
+                    if session and session.is_active:
+                        raw_idx = data.get("question_index", payload.get("question_index"))
+                        if isinstance(raw_idx, int) and not isinstance(raw_idx, bool) and raw_idx >= 0:
+                            session.set_question_index(raw_idx)
 
                 elif msg_type == "audio_chunk":
                     if pending_audio is not None:
@@ -272,7 +290,15 @@ async def interview_websocket_endpoint(websocket: WebSocket):
                     if remaining:
                         wav_bytes, duration_sec, _ = remaining
                         enqueue(wav_bytes, duration_sec, True, before_length)
-                    await asyncio.wait_for(decoder.drain(), timeout=60)
+                    try:
+                        await asyncio.wait_for(decoder.drain(), timeout=60)
+                    except asyncio.TimeoutError:
+                        unfinished = decoder.pending_jobs()
+                        await decoder.close()
+                        if session:
+                            for job in unfinished:
+                                session.replace_timed_segment(job['id'], [], [])
+                                session.record_stt_failure(job['id'], job['owned_start'], job['end'], "STT_TIMEOUT")
 
                     if session:
                         summary = session.generate_summary()

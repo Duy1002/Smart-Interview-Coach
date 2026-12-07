@@ -43,6 +43,7 @@ class IncrementalDecoder:
         self.wake = asyncio.Event()
         self.task = asyncio.create_task(self.run())
         self.failure = None
+        self.active_job = None
 
     def submit(self, job):
         if self.failure:
@@ -68,6 +69,7 @@ class IncrementalDecoder:
                     job = self.finals.popleft() if self.finals else self.partial
                     if job is self.partial:
                         self.partial = None
+                    self.active_job = job
                     try:
                         result = await self.decode(job['wav'])
                         error = None
@@ -75,6 +77,7 @@ class IncrementalDecoder:
                         result, error = None, exc
                     if job['final'] or job['id'] not in self.finalized:
                         await self.deliver(job, result, error)
+                    self.active_job = None
                     self.busy = False
                 # A separate event lets drain observe completion without polling.
         except Exception as exc:
@@ -89,6 +92,15 @@ class IncrementalDecoder:
             await asyncio.sleep(.01)
         if self.failure:
             raise RuntimeError('Decoder worker failed') from self.failure
+
+    def pending_jobs(self):
+        """Metadata snapshots only; never expose retained audio buffers."""
+        jobs = [self.active_job, *self.finals, self.partial]
+        latest = {}
+        for job in jobs:
+            if job is not None:
+                latest[job['id']] = {key: job[key] for key in ('id', 'owned_start', 'end')}
+        return list(latest.values())
 
     async def close(self):
         self.task.cancel()

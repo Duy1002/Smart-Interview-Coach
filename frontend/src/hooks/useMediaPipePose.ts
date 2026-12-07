@@ -12,6 +12,8 @@ export interface VisionMetric {
   tracking_status: 'ok' | 'no_face' | 'poor_lighting' | 'unreliable';
   status_message?: string | null;
   deviation_seconds: number;
+  preset: ThresholdPreset;
+  thresholds: { yaw: number; pitch: number };
 }
 
 export interface PoseThresholds {
@@ -383,10 +385,12 @@ export function useMediaPipePose(onMetric?: (m: VisionMetric) => void) {
           tracking_status: status,
           status_message: message,
           deviation_seconds: currentDevSec,
+          preset: activePreset,
+          thresholds: { yaw: thresholds.yawThreshold, pitch: thresholds.pitchThreshold },
         });
       }
     },
-    [neutralPose, onMetric, thresholds]
+    [neutralPose, onMetric, thresholds, activePreset]
   );
 
   const startTracking = useCallback(

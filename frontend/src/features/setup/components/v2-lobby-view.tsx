@@ -522,7 +522,7 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
                 </div>
 
                 <p style={{ color: 'var(--studio-text-muted)' }} className="sm:col-span-2 text-[11px] leading-snug">
-                  Hệ thống ước lượng hướng quay đầu (Head Pose) để tham khảo hướng nhìn về camera, không thay thế thiết bị theo dõi đồng tử (eye-tracking) chuyên dụng.
+                  Hệ thống ước lượng hướng nhìn dựa trên góc quay đầu để tham khảo, không đo chính xác chuyển động con ngươi mắt.
                 </p>
               </div>
             )}
@@ -643,7 +643,7 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
 
             <p style={{ color: 'var(--studio-text-secondary)' }} className="text-xs leading-relaxed">
               {selectedMode === 'B'
-                ? 'Nhắc nhở có giới hạn tần suất (cooldown) khi nói quá nhanh, lặp từ đệm hoặc lệch hướng đầu.'
+                ? 'Nhắc nhở nhẹ nhàng, có giới hạn tần suất khi nói quá nhanh, lặp từ đệm hoặc lệch hướng đầu.'
                 : 'Ẩn toàn bộ chỉ số và cảnh báo trong lúc trả lời; chỉ tổng hợp báo cáo sau khi kết thúc.'}
             </p>
           </div>

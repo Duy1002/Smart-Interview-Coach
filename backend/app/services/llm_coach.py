@@ -154,7 +154,8 @@ Hãy đưa ra 1 câu hỏi tiếp nối duy nhất."""
         url = f"{base_url}/chat/completions"
         target_model = model_name or settings.llm_model
 
-        async with httpx.AsyncClient(timeout=self.timeout_sec) as client:
+        timeout = httpx.Timeout(connect=3.0, read=self.timeout_sec, write=3.0, pool=3.0)
+        async with httpx.AsyncClient(timeout=timeout) as client:
             for idx, key in enumerate(api_keys):
                 masked_key = f"{key[:7]}...{key[-4:]}"
                 logger.info(f"Attempting LLM generation ({target_model}) with key #{idx+1} ({masked_key})...")

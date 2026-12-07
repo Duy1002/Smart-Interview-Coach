@@ -37,6 +37,9 @@ class InterviewSession:
         self.vision_window_history: list[tuple[float, float, bool]] = []
         self.last_vision_sample_time: float | None = None
         self.last_vision_deviated: bool = False
+        self.gaze_measured_sec: float = 0.0
+        self.deviation_alert_armed: bool = True
+        self.vision_thresholds_used: list[dict[str, Any]] = []
 
         # Timeline events & Data completeness tracking (N16, N17, N18)
         self.timeline_events: list[dict[str, Any]] = []
@@ -53,6 +56,7 @@ class InterviewSession:
         self.current_turn_start_sec: float | None = None
         self.last_turn_speech_end_sec: float | None = None
         self.total_answer_duration_sec: float = 0.0
+        self.current_question_index: int = 0
 
     def replace_timed_segment(self, segment_id, words, spans):
         self.timed_segments[segment_id] = (words, spans)
@@ -65,6 +69,12 @@ class InterviewSession:
         """Reset candidate answer turn boundary (e.g. when AI speaks or candidate moves to next question)."""
         self.current_turn_start_sec = None
         self.last_turn_speech_end_sec = None
+
+    def set_question_index(self, question_index: int) -> None:
+        """Update active question index for subsequent speech segments."""
+        if question_index >= 0:
+            self.current_question_index = question_index
+            self.mark_turn_boundary()
 
     def set_ai_turn(self, active: bool) -> None:
         now = time.time()
@@ -93,7 +103,12 @@ class InterviewSession:
     def finish_capture(self):
         if self.end_time is None:
             self.end_time = time.time()
+            self._accumulate_vision_interval(self.elapsed_sec, closing=True)
+            self.last_vision_sample_time = None
+            self.is_currently_deviated = False
+            self.deviation_started_at = None
         self.set_ai_turn(False)
+        self.is_active = False
 
     def current_wpm(self, now: float | None = None, turn_floor: float | None = None) -> dict[str, Any]:
         is_live_query = now is None
@@ -150,6 +165,7 @@ class InterviewSession:
         speech_spans: list[tuple[float, float]] | None = None,
         timed_segment_id: str | None = None,
         processed_at_sec: float | None = None,
+        question_index: int | None = None,
     ) -> dict[str, Any]:
         """Record an analyzed speech utterance with synchronized N16 timestamps and return any real-time alert."""
         t = round(self.elapsed_sec if processed_at_sec is None else processed_at_sec, 2)
@@ -194,8 +210,10 @@ class InterviewSession:
         self.total_speaking_duration_sec += utterance_span
         self.total_words_count += analysis.word_count
 
+        q_idx = self.current_question_index if question_index is None else question_index
         segment_record = {
             "segment_id": segment_id,
+            "question_index": q_idx,
             "timestamp": speech_start_sec,
             "speech_start_sec": speech_start_sec,
             "speech_end_sec": speech_end_sec,
@@ -229,8 +247,8 @@ class InterviewSession:
 
         analysis = analysis._replace(
             wpm=rolling_wpm,
-            is_too_fast=window_words >= 4 and rolling_wpm > settings.wpm_fast_alert_threshold,
-            is_too_slow=window_words >= 4 and rolling_wpm < settings.wpm_slow_alert_threshold,
+            is_too_fast=window_words >= 8 and rolling_wpm > settings.wpm_fast_alert_threshold,
+            is_too_slow=window_words >= 8 and rolling_wpm < settings.wpm_slow_alert_threshold,
         )
         if analysis.is_too_fast:
             self.timeline_events.append({
@@ -335,6 +353,26 @@ class InterviewSession:
         })
         return issue
 
+    def _accumulate_vision_interval(self, t: float, closing: bool = False):
+        """Use previous reliable state; reject gaps, cap only the capture tail."""
+        if self.last_vision_sample_time is None:
+            return
+        start = self.last_vision_sample_time
+        dt = t - start
+        if dt <= 0:
+            return
+        if dt > settings.vision_max_gap_sec:
+            self.vision_window_history.clear()
+            self.deviation_alert_armed = True
+            if not closing:
+                return
+            dt = settings.vision_max_gap_sec
+        end = start + dt
+        self.gaze_measured_sec += dt
+        if self.last_vision_deviated:
+            self.total_deviation_duration_sec += dt
+        self.vision_window_history.append((start, end, self.last_vision_deviated))
+
     def record_vision_metric(
         self,
         is_deviated: bool,
@@ -344,102 +382,98 @@ class InterviewSession:
         landmarks_reliable: bool = True,
         deviation_seconds: float | None = None,
         timestamp: float | None = None,
+        preset: str | None = None,
+        thresholds: dict | None = None,
     ) -> dict[str, Any] | None:
-        """Process incoming vision data from client MediaPipe.
-        GATE: If face is lost or landmarks are unreliable (e.g. poor lighting),
-        do not infer deviation and do not trigger alerts.
-        SLIDING WINDOW: Alert only when accumulated deviation duration >= 5s out of 6s window.
-        A single frame will NOT trigger the alert.
-        """
-        t = round(self.elapsed_sec if timestamp is None else timestamp, 2)
+        """FE classifies pose (option A); BE owns time, window and alert edges.
 
-        # Gate check: Drop frame if face is missing or landmarks are not reliable
+        Client deviation_seconds is diagnostic only. Unknown intervals are excluded.
+        """
+        t = self.elapsed_sec if timestamp is None else timestamp
+        if self.last_vision_sample_time is not None and t < self.last_vision_sample_time:
+            return None
+        self._accumulate_vision_interval(t)
         if not face_detected or not landmarks_reliable:
             self.unmeasurable_vision_frames += 1
-            if self.is_currently_deviated:
-                self.is_currently_deviated = False
-                self.deviation_started_at = None
+            self.is_currently_deviated = False
+            self.deviation_started_at = None
             self.vision_window_history.clear()
             self.last_vision_sample_time = None
             self.last_vision_deviated = False
+            self.deviation_alert_armed = True
             return None
 
+        metadata = {"preset": preset, "thresholds": thresholds}
+        if metadata not in self.vision_thresholds_used:
+            self.vision_thresholds_used.append(metadata)
         self.total_vision_frames += 1
-
-        if is_deviated:
-            self.deviated_vision_frames += 1
-            if not self.is_currently_deviated:
-                self.is_currently_deviated = True
-                self.deviation_started_at = t
-        else:
-            if self.is_currently_deviated:
-                self.is_currently_deviated = False
-                dev_duration = round(t - (self.deviation_started_at or t), 2)
-                self.total_deviation_duration_sec += dev_duration
-                self.deviation_started_at = None
-
-        # Sliding window calculation (6.0s window, 5.0s trigger)
-        window_duration = settings.deviation_window_sec
-        trigger_duration = settings.deviation_trigger_sec
-
-        if self.last_vision_sample_time is not None:
-            dt = t - self.last_vision_sample_time
-            if 0 < dt <= window_duration:
-                self.vision_window_history.append((self.last_vision_sample_time, t, self.last_vision_deviated))
-            else:
-                self.vision_window_history.clear()
-
+        self.deviated_vision_frames += int(is_deviated)
+        if is_deviated and not self.is_currently_deviated:
+            self.deviation_started_at = t
+        elif not is_deviated:
+            self.deviation_started_at = None
+            self.deviation_alert_armed = True
+        self.is_currently_deviated = is_deviated
         self.last_vision_sample_time = t
         self.last_vision_deviated = is_deviated
 
-        # Prune intervals outside [t - window_duration, t]
-        window_start = t - window_duration
-        self.vision_window_history = [
-            (start, end, was_dev) for (start, end, was_dev) in self.vision_window_history if end > window_start
-        ]
-
-        accumulated_deviation_sec = 0.0
-        for start, end, was_dev in self.vision_window_history:
-            if was_dev:
-                overlap_start = max(start, window_start)
-                overlap_end = min(end, t)
-                accumulated_deviation_sec += max(0.0, overlap_end - overlap_start)
-
-        if deviation_seconds is not None:
-            accumulated_deviation_sec = max(accumulated_deviation_sec, float(deviation_seconds))
-
-        # Alert ONLY on sustained deviation (>= 5s in 6s window), never single frame
-        if is_deviated and accumulated_deviation_sec >= trigger_duration:
+        window_start = t - settings.deviation_window_sec
+        self.vision_window_history = [interval for interval in self.vision_window_history if interval[1] > window_start]
+        accumulated = sum(
+            max(0.0, end - max(start, window_start))
+            for start, end, deviated in self.vision_window_history
+            if deviated
+        )
+        if (
+            is_deviated
+            and self.deviation_alert_armed
+            and self.deviation_started_at is not None
+            and t > self.deviation_started_at
+            and accumulated >= settings.deviation_trigger_sec
+        ):
+            self.deviation_alert_armed = False
             self.timeline_events.append({
                 "time": t,
+                "occurred_at_sec": t,
+                "dispatched_at_sec": t,
                 "type": "vision_deviation",
                 "label": "Hướng mặt lệch kéo dài",
-                "detail": f"Yaw: {yaw:+.1f}°, Pitch: {pitch:+.1f}°, Lệch: {accumulated_deviation_sec:.1f}s/{window_duration:.0f}s",
+                "detail": f"Yaw: {yaw:+.1f}°, Pitch: {pitch:+.1f}°, Lệch: {accumulated:.1f}s/{settings.deviation_window_sec:.0f}s",
             })
-            return self.alert_engine.evaluate_alert(
+            alert = self.alert_engine.evaluate_alert(
                 category="vision",
                 code="HEAD_DEVIATED",
                 message="Hãy hướng mặt về phía camera để duy trì tương tác tốt với người phỏng vấn nhé!",
                 session_elapsed_sec=t,
             )
+            if alert:
+                alert.update(occurred_at_sec=t, dispatched_at_sec=t)
+            return alert
         return None
 
     def generate_summary(self) -> dict[str, Any]:
         """Generate full end-of-session report and metrics."""
-        self.is_active = False
+        self.finish_capture()
         total_session_duration = round(self.elapsed_sec, 1)
 
         # Candidate active answer duration: includes natural <=4s pauses within answers,
         # excludes AI reading questions, AI follow-up generation, and idle delays before/after speaking.
         answer_duration_sec = self.total_answer_duration_sec if self.total_answer_duration_sec > 0 else self.candidate_elapsed_sec
         answer_minutes = answer_duration_sec / 60.0
-        avg_wpm = round(self.total_words_count / answer_minutes, 1) if answer_minutes > 0 else 0.0
+        avg_wpm = (
+            round(self.total_words_count / answer_minutes, 1)
+            if answer_minutes > 0 and self.total_words_count > 0
+            else None
+        )
 
-        # Calculate Gaze / Facing ratio (None when no measurable frames exist - N18)
-        has_vision = self.total_vision_frames > 0
+        # Calculate Gaze / Facing ratio by actual measured seconds (None when no measurable intervals exist - N18)
+        has_vision = self.gaze_measured_sec > 0
         has_speech = self.total_words_count > 0 or len(self.transcripts) > 0
         if has_vision:
-            contact_ratio: float | None = round((1.0 - (self.deviated_vision_frames / self.total_vision_frames)) * 100, 1)
+            contact_ratio: float | None = max(
+                0.0,
+                min(100.0, round((1.0 - (self.total_deviation_duration_sec / self.gaze_measured_sec)) * 100, 1)),
+            )
         else:
             contact_ratio = None
 
@@ -447,7 +481,11 @@ class InterviewSession:
         filler_counts = Counter(f["word"] for f in self.detected_fillers)
         total_fillers = len(self.detected_fillers)
         candidate_active_sec = max(self.candidate_elapsed_sec, self.total_speaking_duration_sec)
-        filler_rate_per_min = round(total_fillers / (candidate_active_sec / 60.0), 1) if candidate_active_sec > 0 else 0.0
+        filler_rate_per_min = (
+            round(total_fillers / (candidate_active_sec / 60.0), 1)
+            if candidate_active_sec > 0 and has_speech
+            else None
+        )
         filler_ratio_pct = round((total_fillers / self.total_words_count) * 100, 1) if self.total_words_count > 0 else None
 
         # Actionable recommendations based on metrics
@@ -464,7 +502,7 @@ class InterviewSession:
                     f"Chưa ghi nhận đủ nội dung câu trả lời (chỉ ghi nhận {self.total_words_count} từ). "
                     "Hãy luyện tập phát triển câu trả lời đầy đủ ý và trọn vẹn hơn."
                 )
-        else:
+        elif avg_wpm is not None:
             # WPM pacing evaluation
             if avg_wpm < settings.target_wpm_min:
                 recommendations.append(f"Tốc độ nói trung bình hơi chậm ({avg_wpm:.0f} WPM so với mức chuẩn {settings.target_wpm_min:.0f}-{settings.target_wpm_max:.0f} WPM). Hãy luyện tập diễn đạt dứt khoát và lưu loát hơn.")
@@ -491,7 +529,7 @@ class InterviewSession:
                 recommendations.append("Mức độ dùng từ đệm được kiểm soát tốt (ít xuất hiện âm đệm ngập ngừng ừm/à).")
 
         # Camera facing ratio evaluation
-        if self.total_vision_frames > 0:
+        if contact_ratio is not None:
             if contact_ratio < 75.0:
                 recommendations.append(f"Tỉ lệ hướng mặt về camera đạt {contact_ratio}%. Bạn có xu hướng quay đầu đi chỗ khác khi suy nghĩ. Hãy cố gắng hướng mặt về phía ống kính để tạo cảm giác tự tin và kết nối.")
             else:
@@ -499,14 +537,20 @@ class InterviewSession:
         else:
             recommendations.append("Không ghi nhận dữ liệu camera trong phiên.")
 
-        # Include suppressed alert events in timeline for auditing
-        for supp in self.alert_engine.suppressed_alerts:
-            self.timeline_events.append({
+        # Include suppressed alert events in timeline for auditing without mutating self.timeline_events
+        suppressed_timeline_events = [
+            {
                 "time": supp["timestamp"],
                 "type": "alert_suppressed",
                 "label": f"Cảnh báo bị chặn ({supp['code']})",
                 "detail": f"Lý do: {supp['reason']} - {supp['detail']}",
-            })
+            }
+            for supp in self.alert_engine.suppressed_alerts
+        ]
+        all_timeline_events = sorted(
+            [*self.timeline_events, *suppressed_timeline_events],
+            key=lambda x: x["time"],
+        )
 
         alerts_summary = {
             "total_dispatched": self.alert_engine.total_alerts_dispatched,
@@ -542,9 +586,13 @@ class InterviewSession:
             "total_speaking_duration_sec": round(self.total_speaking_duration_sec, 1),
             "total_words_count": self.total_words_count,
             "average_wpm": avg_wpm if has_speech else None,
-            "average_wpm_basis": "speaking_duration_weighted",
+            "average_wpm_basis": "candidate_answer_turns",
             "target_wpm_range": [settings.target_wpm_min, settings.target_wpm_max],
             "gaze_contact_percentage": contact_ratio,
+            "gaze_measured_sec": round(self.gaze_measured_sec, 3),
+            "gaze_deviated_sec": round(self.total_deviation_duration_sec, 3),
+            "vision_thresholds_used": self.vision_thresholds_used,
+            "system_issues": self.system_issues,
             "fillers": {
                 "total_count": total_fillers,
                 "rate_per_min": filler_rate_per_min,
@@ -553,7 +601,7 @@ class InterviewSession:
                 "instances": self.detected_fillers,
             },
             "transcripts": sorted_transcripts,
-            "timeline_events": sorted(self.timeline_events, key=lambda x: x["time"]),
+            "timeline_events": all_timeline_events,
             "recommendations": recommendations,
             "alerts_summary": alerts_summary,
             "data_completeness": data_completeness,

@@ -69,6 +69,7 @@ interface V2StudioRoomProps {
   thresholds?: { yawThreshold: number; pitchThreshold: number; windowSeconds: number; deviationTriggerSeconds: number };
   isWindowDeviated?: boolean;
   onAiSpeakingChange?: (speaking: boolean) => void;
+  onQuestionChange?: (questionIndex: number) => void;
 }
 
 export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
@@ -100,6 +101,7 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
     thresholds,
     isWindowDeviated,
     onAiSpeakingChange,
+    onQuestionChange,
   } = props;
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -316,6 +318,7 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
     setFollowupQuestion(null);
     setFollowupSource(null);
     setShowHint(false);
+    onQuestionChange?.(currentIdx);
     if (!ttsEnabled) {
       onAiSpeakingChange?.(true);
       onAiSpeakingChange?.(false);

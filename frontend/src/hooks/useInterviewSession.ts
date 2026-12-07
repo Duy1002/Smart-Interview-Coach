@@ -106,7 +106,7 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
               if (alertsEnabledRef.current) {
                 setActiveAlert(data as RealtimeAlert);
                 if (alertTimeoutRef.current) window.clearTimeout(alertTimeoutRef.current);
-                alertTimeoutRef.current = window.setTimeout(() => setActiveAlert(null), 3500);
+                alertTimeoutRef.current = window.setTimeout(() => setActiveAlert(null), 2500);
               }
             } else if (type === 'session_summary') {
               setTranscripts((data as SessionSummary).transcripts);
@@ -195,12 +195,21 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
       startAckTimerRef.current = window.setTimeout(() => {
         startAckRef.current = null;
         setConnectionError('Backend chưa xác nhận bắt đầu phiên.');
-        if (socketRef.current?.readyState === WebSocket.OPEN) socketRef.current.send(JSON.stringify({ type: 'stop_session' }));
+        if (socketRef.current?.readyState === WebSocket.OPEN && sessionIdRef.current) {
+          socketRef.current.send(
+            JSON.stringify({
+              type: 'stop_session',
+              session_id: sessionIdRef.current,
+              timestamp_ms: Date.now(),
+              data: {},
+            }),
+          );
+        }
         resolve(false);
       }, 10000);
       const sessionId = crypto.randomUUID();
       sessionIdRef.current = sessionId;
-      socket.send(JSON.stringify({ type: 'start_session', session_id: sessionId, timestamp_ms: Date.now(), data: { mode } }));
+      socket.send(JSON.stringify({ type: 'start_session', session_id: sessionId, timestamp_ms: Date.now(), data: { mode, alerts_enabled: alertsEnabledRef.current } }));
     });
   }, [connect]);
 
@@ -221,6 +230,8 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
     landmarks_reliable?: boolean;
     tracking_status?: string;
     deviation_seconds?: number;
+    preset?: string;
+    thresholds?: Record<string, number>;
   }) => {
     const now = performance.now();
     const stateChanged = lastDeviationRef.current !== metric.is_deviated;
@@ -239,6 +250,19 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
     }
   }, []);
 
+  const sendQuestionIndex = useCallback((questionIndex: number) => {
+    if (socketRef.current?.readyState === WebSocket.OPEN && inSessionRef.current && sessionIdRef.current) {
+      socketRef.current.send(
+        JSON.stringify({
+          type: 'set_question',
+          session_id: sessionIdRef.current,
+          timestamp_ms: Date.now(),
+          data: { question_index: questionIndex },
+        }),
+      );
+    }
+  }, []);
+
   const stopSession = useCallback(() => {
     if (socketRef.current?.readyState === WebSocket.OPEN && inSessionRef.current) {
       socketRef.current.send(JSON.stringify({ type: 'stop_session', session_id: sessionIdRef.current, timestamp_ms: Date.now(), data: {} }));
@@ -248,6 +272,9 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
   const setAlertsEnabled = useCallback((enabled: boolean) => {
     alertsEnabledRef.current = enabled;
     setAlertsEnabledState(enabled);
+    if (socketRef.current?.readyState === WebSocket.OPEN && inSessionRef.current) {
+      socketRef.current.send(JSON.stringify({ type: 'set_alerts_enabled', session_id: sessionIdRef.current, timestamp_ms: Date.now(), data: { enabled } }));
+    }
     if (!enabled) setActiveAlert(null);
   }, []);
 
@@ -282,6 +309,7 @@ export function useInterviewSession({ wsUrl, onSummaryReceived }: UseInterviewSe
     sendAudioChunk,
     sendVisionMetric,
     sendAiTurn,
+    sendQuestionIndex,
     stopSession,
     reconnect,
   };

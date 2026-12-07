@@ -154,7 +154,7 @@ export function App() {
   const {
     isConnected, isInSession, connectionStatus, connectionError, reconnectAttempt, sttErrorCount, lastSttError,
     activeAlert, alertsEnabled, setAlertsEnabled,
-    liveWpm, transcripts, startSession, sendAudioChunk, sendVisionMetric, sendAiTurn, stopSession, reconnect,
+    liveWpm, transcripts, startSession, sendAudioChunk, sendVisionMetric, sendAiTurn, sendQuestionIndex, stopSession, reconnect,
   } = useInterviewSession({ onSummaryReceived: onSummary });
 
   const isAiSpeakingRef = useRef(false);
@@ -266,7 +266,7 @@ export function App() {
       gaze_contact_percentage: null,
       fillers: {
         total_count: totalFillers,
-        rate_per_min: totalSpeakingSec > 0 ? Math.round((totalFillers / (totalSpeakingSec / 60)) * 10) / 10 : 0,
+        rate_per_min: totalSpeakingSec > 0 ? Math.round((totalFillers / (totalSpeakingSec / 60)) * 10) / 10 : null,
         ratio_pct: totalWords > 0 ? Math.round((totalFillers / totalWords) * 1000) / 10 : null,
         breakdown: fillerBreakdown,
         instances: fillerInstances,
@@ -421,6 +421,7 @@ export function App() {
                 lastSttError={lastSttError}
                 onViewPartial={handleViewPartialReport}
                 onReconnect={reconnect}
+                onQuestionChange={sendQuestionIndex}
                 onAiSpeakingChange={(speaking) => {
                   isAiSpeakingRef.current = speaking;
                   sendAiTurn(speaking);

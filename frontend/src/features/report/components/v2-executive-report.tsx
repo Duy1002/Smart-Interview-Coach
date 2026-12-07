@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
+  ChevronDown,
   Clock,
   Compass,
   Gauge,
@@ -11,6 +12,7 @@ import {
   MessageSquare,
   ShieldAlert,
   Trash2,
+  X,
   Zap,
 } from 'lucide-react';
 import {
@@ -38,8 +40,26 @@ interface V2ExecutiveReportProps {
 }
 
 type ReportTab = 'overview' | 'timeline' | 'transcript';
-type TimelineFilter = 'all' | 'alerts' | 'suppressed' | 'issues';
+type TimelineFilter = 'all' | 'alerts' | 'issues';
 type TranscriptFilter = 'all' | 'warnings' | 'fillers' | 'failed';
+
+const TIMELINE_TYPE_LABELS: Record<string, string> = {
+  wpm_fast: 'Tốc độ nói',
+  wpm_slow: 'Tốc độ nói',
+  vision_deviation: 'Hướng mặt',
+  filler: 'Từ đệm',
+  stt_failed: 'Sự cố',
+  system_issue: 'Sự cố',
+};
+
+const TIMELINE_TYPE_BADGE_STYLES: Record<string, string> = {
+  wpm_fast: 'bg-amber-500/15 text-amber-400 border-amber-500/35',
+  wpm_slow: 'bg-sky-500/15 text-sky-400 border-sky-500/35',
+  vision_deviation: 'bg-amber-500/15 text-amber-400 border-amber-500/35',
+  filler: 'bg-sky-500/15 text-sky-400 border-sky-500/35',
+  stt_failed: 'bg-rose-500/15 text-rose-400 border-rose-500/35',
+  system_issue: 'bg-rose-500/15 text-rose-400 border-rose-500/35',
+};
 
 const SESSION_HISTORY_KEY = 'sic_session_history_v1';
 
@@ -93,8 +113,10 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
   const [transcriptQuery, setTranscriptQuery] = useState('');
   const [selectedEventIdx, setSelectedEventIdx] = useState<number | null>(null);
   const [selectedSegmentIdx, setSelectedSegmentIdx] = useState<number | null>(null);
+  const [expandedHintId, setExpandedHintId] = useState<string | null>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const transcriptItemRefs = useRef<{ [key: number]: HTMLDivElement | null }>({});
+  const timelineItemRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   // Auto-scroll to selected segment when viewing Transcript tab
   useEffect(() => {
@@ -128,7 +150,7 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
     () =>
       summary.transcripts.map((segment) => {
         const startSec = segment.speech_start_sec ?? segment.timestamp;
-        const segWpm = segment.wpm > 0 ? segment.wpm : (segment.segment_wpm ?? 0);
+        const segWpm = segment.wpm != null && segment.wpm > 0 ? segment.wpm : (segment.segment_wpm ?? 0);
         return {
           time: formatSec(startSec),
           wpm: segWpm,
@@ -138,39 +160,21 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
     [summary.transcripts]
   );
 
-  // N16: Map timeline events to segments for linked inspection & transcript warnings
+  // N16: Map timeline events to segments (hide internal alert_suppressed audit rows from user UI)
   const timelineEvents = summary.timeline_events || [];
+  const visibleTimelineEvents = useMemo(
+    () => timelineEvents.filter((ev) => ev.type !== 'alert_suppressed'),
+    [timelineEvents]
+  );
 
   const filteredTimeline = useMemo(() => {
-    return timelineEvents.filter((ev) => {
+    return visibleTimelineEvents.filter((ev) => {
       if (timelineFilter === 'all') return true;
       if (timelineFilter === 'alerts') return ev.type === 'wpm_fast' || ev.type === 'wpm_slow' || ev.type === 'vision_deviation' || ev.type === 'filler';
-      if (timelineFilter === 'suppressed') return ev.type === 'alert_suppressed';
       if (timelineFilter === 'issues') return ev.type === 'stt_failed' || ev.type === 'system_issue';
       return true;
     });
-  }, [timelineEvents, timelineFilter]);
-
-  const selectedEvent: TimelineEvent | null =
-    selectedEventIdx !== null && filteredTimeline[selectedEventIdx]
-      ? filteredTimeline[selectedEventIdx]
-      : null;
-
-  const linkedSegmentForSelectedEvent: SpeechSegment | null = useMemo(() => {
-    if (!selectedEvent) return null;
-    if (selectedEvent.related_segment_id) {
-      const byId = summary.transcripts.find((s) => s.segment_id === selectedEvent.related_segment_id);
-      if (byId) return byId;
-    }
-    const evTime = selectedEvent.occurred_at_sec ?? selectedEvent.time;
-    return (
-      summary.transcripts.find((s) => {
-        const start = s.speech_start_sec ?? s.timestamp;
-        const end = s.speech_end_sec ?? start + s.duration_sec;
-        return evTime >= start - 1 && evTime <= end + 1;
-      }) || null
-    );
-  }, [selectedEvent, summary.transcripts]);
+  }, [visibleTimelineEvents, timelineFilter]);
 
   // Interleave transcript segments and failed STT segments chronologically
   type CombinedTranscriptItem =
@@ -184,8 +188,8 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
       const warnings: string[] = [];
       const [minWpm, maxWpm] = summary.target_wpm_range;
 
-      if (seg.wpm > maxWpm && seg.word_count >= 4) warnings.push(`Nói nhanh (${seg.wpm} WPM > ${maxWpm})`);
-      else if (seg.wpm > 0 && seg.wpm < minWpm && seg.word_count >= 4) warnings.push(`Nói chậm (${seg.wpm} WPM < ${minWpm})`);
+      if (seg.wpm != null && seg.wpm > maxWpm && seg.word_count >= 4) warnings.push(`Nói nhanh (> ${maxWpm})`);
+      else if (seg.wpm != null && seg.wpm > 0 && seg.wpm < minWpm && seg.word_count >= 4) warnings.push(`Nói chậm (< ${minWpm})`);
 
       const linkedEvents = timelineEvents.filter((ev) => {
         if (ev.related_segment_id && seg.segment_id && ev.related_segment_id === seg.segment_id) {
@@ -250,7 +254,7 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
 
   const tabs: Array<{ id: ReportTab; label: string; count?: number }> = [
     { id: 'overview', label: 'Tổng quan' },
-    { id: 'timeline', label: 'Diễn biến', count: timelineEvents.length },
+    { id: 'timeline', label: 'Diễn biến', count: visibleTimelineEvents.length },
     { id: 'transcript', label: 'Bản ghi', count: combinedTranscripts.length },
   ];
 
@@ -272,7 +276,7 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
   const completenessWarnings: string[] = [];
   if (!hasSpeech) completenessWarnings.push('Chưa ghi nhận được dữ liệu lời nói trong phiên.');
   if (!hasVision) completenessWarnings.push('Không có dữ liệu camera hợp lệ — chỉ số hướng mặt hiển thị là "Không đo được" thay cho 0% hay 100%.');
-  if (sttFailedCount > 0) completenessWarnings.push(`Có ${sttFailedCount} đoạn âm thanh không nhận dạng được — chỉ số WPM chỉ tính trên các đoạn đã chốt.`);
+  if (sttFailedCount > 0) completenessWarnings.push(`Có ${sttFailedCount} đoạn âm thanh không nhận dạng được — chỉ số tốc độ nói chỉ tính trên các đoạn đã chốt.`);
 
   // Lightweight localStorage progress comparison vs previous session
   const [previousSession, setPreviousSession] = useState<StoredSessionSnapshot | null>(null);
@@ -332,8 +336,9 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
       .filter((item): item is Extract<CombinedTranscriptItem, { kind: 'speech' }> => item.kind === 'speech')
       .map((item) => {
         const fillerCount = item.segment.fillers?.length || 0;
-        const wpmExcess = item.segment.wpm > maxWpm ? item.segment.wpm - maxWpm : 0;
-        const wpmDeficit = item.segment.wpm > 0 && item.segment.wpm < minWpm && item.segment.word_count >= 4 ? minWpm - item.segment.wpm : 0;
+        const segWpm = item.segment.wpm ?? 0;
+        const wpmExcess = segWpm > maxWpm ? segWpm - maxWpm : 0;
+        const wpmDeficit = segWpm > 0 && segWpm < minWpm && item.segment.word_count >= 4 ? minWpm - segWpm : 0;
         const hasVisionWarn = item.warnings.includes('Lệch hướng đầu');
         const score = wpmExcess * 1.2 + wpmDeficit * 0.8 + fillerCount * 22 + (hasVisionWarn ? 25 : 0);
         const speechIdx = summary.transcripts.findIndex((s) => s === item.segment || s.segment_id === item.segment.segment_id);
@@ -359,12 +364,6 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
           >
             Báo Cáo Phong Thái Trình Bày
           </h1>
-          <span
-            style={{ color: 'var(--studio-text-muted)' }}
-            className="text-[11px] font-['JetBrains_Mono',monospace] opacity-70"
-          >
-            Phiên #{summary.session_id}
-          </span>
         </div>
 
         {/* Action Controls */}
@@ -514,14 +513,14 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
               >
                 {hasSpeech && summary.average_wpm !== null ? (
                   <>
-                    {summary.average_wpm} <span className="text-xs font-semibold opacity-60">WPM</span>
+                    {summary.average_wpm} <span className="text-xs font-semibold opacity-60">từ/phút</span>
                   </>
                 ) : (
                   'Không đo được'
                 )}
               </div>
               <span style={{ color: 'var(--studio-text-muted)' }} className="text-[11px] block truncate">
-                {hasSpeech ? `Chuẩn: ${summary.target_wpm_range[0]}–${summary.target_wpm_range[1]} WPM` : 'Chưa có lời nói'}
+                {hasSpeech ? `Chuẩn: ${summary.target_wpm_range[0]}–${summary.target_wpm_range[1]} từ/phút` : 'Chưa có lời nói'}
               </span>
             </div>
 
@@ -547,7 +546,7 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
                 {fillerRatioPct !== null ? `${fillerRatioPct}%` : 'Không đo được'}
               </div>
               <span style={{ color: 'var(--studio-text-muted)' }} className="text-[11px] block truncate">
-                {hasSpeech ? `${summary.fillers.total_count} lần · ${summary.fillers.rate_per_min} từ/phút` : 'Chưa có lời nói'}
+                {hasSpeech ? `${summary.fillers.total_count} lần · ${summary.fillers.rate_per_min ?? '—'} từ/phút` : 'Chưa có lời nói'}
               </span>
             </div>
 
@@ -591,7 +590,7 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
                 {hasVision && summary.gaze_contact_percentage !== null ? `${summary.gaze_contact_percentage}%` : 'Không đo được'}
               </div>
               <span style={{ color: 'var(--studio-text-muted)' }} className="text-[11px] block truncate">
-                {hasVision ? 'Ước lượng hướng đầu (Camera-facing)' : 'Chưa có dữ liệu camera'}
+                {hasVision ? 'Tỷ lệ nhìn về phía camera' : 'Chưa có dữ liệu camera'}
               </span>
             </div>
           </div>
@@ -612,7 +611,7 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
                 {hasSpeech && summary.average_wpm !== null && previousSession.average_wpm !== null && (
                   <span style={{ color: 'var(--studio-text)' }}>
                     Tốc độ: <span className="opacity-60">{previousSession.average_wpm}</span> →{' '}
-                    <span className="font-bold">{summary.average_wpm} WPM</span>
+                    <span className="font-bold">{summary.average_wpm} từ/phút</span>
                   </span>
                 )}
                 {hasSpeech && (
@@ -745,7 +744,7 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
                       className="flex items-start gap-2.5 p-3 rounded-xl border leading-relaxed"
                     >
                       <span style={{ color: 'var(--studio-accent)' }} className="font-bold text-sm leading-none">•</span>
-                      <span>{rec}</span>
+                      <span>{rec.replace(/\bWPM\b/g, 'từ/phút')}</span>
                     </li>
                   ))}
                 </ul>
@@ -810,62 +809,76 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {questions.map((q, idx) => (
-                  <div
-                    key={q.id}
-                    style={{
-                      backgroundColor: 'var(--studio-surface-subtle)',
-                      borderColor: 'var(--studio-border)',
-                    }}
-                    className="p-3.5 rounded-xl border space-y-2"
-                  >
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span
-                        style={{
-                          backgroundColor: 'var(--studio-badge-bg)',
-                          borderColor: 'var(--studio-badge-border)',
-                          color: 'var(--studio-badge-text)',
-                        }}
-                        className="text-[11px] font-['JetBrains_Mono',monospace] font-semibold px-2 py-0.5 rounded-md border"
+              <div className="space-y-2">
+                {questions.map((q, idx) => {
+                  const isOpen = expandedHintId === q.id;
+                  return (
+                    <div
+                      key={q.id}
+                      style={{
+                        backgroundColor: 'var(--studio-surface-subtle)',
+                        borderColor: isOpen ? 'var(--studio-accent)' : 'var(--studio-border)',
+                      }}
+                      className="rounded-xl border transition-colors"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setExpandedHintId(isOpen ? null : q.id)}
+                        aria-expanded={isOpen}
+                        className="w-full text-left px-3.5 py-2.5 flex items-center justify-between gap-3"
                       >
-                        Câu {idx + 1}
-                      </span>
-                      <span
-                        style={{ color: 'var(--studio-text-muted)' }}
-                        className="text-[11px] font-medium"
-                      >
-                        {q.topic || q.category}
-                      </span>
-                    </div>
-
-                    <p style={{ color: 'var(--studio-text)' }} className="text-xs font-semibold leading-snug">
-                      {q.text}
-                    </p>
-
-                    <p style={{ color: 'var(--studio-text-secondary)' }} className="text-xs leading-relaxed">
-                      {q.hint}
-                    </p>
-
-                    {q.keywords && q.keywords.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 pt-0.5">
-                        {q.keywords.map((kw) => (
+                        <div className="min-w-0 flex items-center gap-2.5 flex-wrap sm:flex-nowrap">
                           <span
-                            key={kw}
                             style={{
-                              backgroundColor: 'var(--studio-surface)',
-                              borderColor: 'var(--studio-border)',
-                              color: 'var(--studio-text-secondary)',
+                              backgroundColor: 'var(--studio-badge-bg)',
+                              borderColor: 'var(--studio-badge-border)',
+                              color: 'var(--studio-badge-text)',
                             }}
-                            className="text-[10px] px-2 py-0.5 rounded-full border"
+                            className="shrink-0 text-[11px] font-['JetBrains_Mono',monospace] font-semibold px-2 py-0.5 rounded-md border"
                           >
-                            {kw}
+                            Câu {idx + 1}
                           </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))}
+                          <span style={{ color: 'var(--studio-text)' }} className="text-xs font-semibold truncate">
+                            {q.text}
+                          </span>
+                        </div>
+                        <ChevronDown
+                          size={15}
+                          style={{ color: 'var(--studio-text-muted)' }}
+                          className={cn('shrink-0 transition-transform', isOpen && 'rotate-180')}
+                        />
+                      </button>
+
+                      {isOpen && (
+                        <div
+                          style={{ borderColor: 'var(--studio-border)' }}
+                          className="px-3.5 pb-3 pt-2 border-t space-y-2"
+                        >
+                          <p style={{ color: 'var(--studio-text-secondary)' }} className="text-xs leading-relaxed">
+                            {q.hint}
+                          </p>
+                          {q.keywords && q.keywords.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {q.keywords.map((kw) => (
+                                <span
+                                  key={kw}
+                                  style={{
+                                    backgroundColor: 'var(--studio-surface)',
+                                    borderColor: 'var(--studio-border)',
+                                    color: 'var(--studio-text-secondary)',
+                                  }}
+                                  className="text-[10px] px-2 py-0.5 rounded-full border"
+                                >
+                                  {kw}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -896,7 +909,7 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
                   </p>
                 </div>
                 <span style={{ color: 'var(--studio-text-muted)' }} className="text-xs">
-                  Chuẩn: {summary.target_wpm_range[0]}–{summary.target_wpm_range[1]} WPM
+                  Chuẩn: {summary.target_wpm_range[0]}–{summary.target_wpm_range[1]} từ/phút
                 </span>
               </div>
 
@@ -907,8 +920,29 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
                       data={chartData}
                       margin={{ top: 10, right: 16, left: -16, bottom: 0 }}
                       onClick={(e) => {
-                        if (e && e.activeTooltipIndex !== undefined && e.activeTooltipIndex !== null) {
-                          setSelectedSegmentIdx(e.activeTooltipIndex);
+                        const segIdx = e?.activeTooltipIndex;
+                        if (segIdx !== undefined && segIdx !== null) {
+                          setSelectedSegmentIdx(segIdx);
+                          const seg = summary.transcripts[segIdx];
+                          if (seg) {
+                            const segStart = seg.speech_start_sec ?? seg.timestamp;
+                            const segEnd = seg.speech_end_sec ?? segStart + seg.duration_sec;
+                            let evIdx = seg.segment_id
+                              ? filteredTimeline.findIndex((ev) => ev.related_segment_id === seg.segment_id)
+                              : -1;
+                            if (evIdx === -1) {
+                              evIdx = filteredTimeline.findIndex((ev) => {
+                                const evTime = ev.occurred_at_sec ?? ev.time;
+                                return evTime >= segStart - 1 && evTime <= segEnd + 1;
+                              });
+                            }
+                            setSelectedEventIdx(evIdx !== -1 ? evIdx : null);
+                            if (evIdx !== -1) {
+                              timelineItemRefs.current[evIdx]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                            }
+                          } else {
+                            setSelectedEventIdx(null);
+                          }
                         }
                       }}
                       className="cursor-pointer"
@@ -938,7 +972,7 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
                           strokeDasharray="4 4"
                           strokeOpacity={0.65}
                           label={{
-                            value: `TB: ${summary.average_wpm} WPM`,
+                            value: `TB: ${summary.average_wpm} từ/phút`,
                             position: 'insideTopRight',
                             fill: chartTheme.text,
                             fontSize: 11,
@@ -948,7 +982,7 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
                       <Line
                         type="monotone"
                         dataKey="wpm"
-                        name="WPM"
+                        name="Tốc độ (từ/phút)"
                         stroke={chartTheme.line}
                         strokeWidth={2.5}
                         dot={{ r: 4, fill: chartTheme.line }}
@@ -971,13 +1005,12 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
             >
               <div className="space-y-2">
                 <h3 style={{ color: 'var(--studio-text)' }} className="text-sm font-bold">
-                  Dòng thời gian sự kiện (Click để xem ngữ cảnh)
+                  Dòng thời gian sự kiện
                 </h3>
                 <div className="flex flex-wrap gap-1.5">
                   {([
                     { id: 'all', label: 'Tất cả', title: 'Hiển thị mọi sự kiện trong phiên' },
-                    { id: 'alerts', label: 'Cảnh báo', title: 'Các cảnh báo đã hiển thị cho ứng viên' },
-                    { id: 'suppressed', label: 'Đã giảm nhiễu', title: 'Cảnh báo được hệ thống tự động ẩn bởi cooldown để tránh làm phiền' },
+                    { id: 'alerts', label: 'Cảnh báo', title: 'Các mốc tốc độ nói, từ đệm hoặc hướng mặt cần lưu ý' },
                     { id: 'issues', label: 'Sự cố', title: 'Gián đoạn micro, camera hoặc nhận dạng giọng nói' },
                   ] as Array<{ id: TimelineFilter; label: string; title: string }>).map((f) => (
                     <button
@@ -1009,32 +1042,74 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
                     return (
                       <button
                         key={idx}
+                        ref={(el) => {
+                          timelineItemRefs.current[idx] = el;
+                        }}
                         type="button"
                         onClick={() => {
-                          setSelectedEventIdx(isSelected ? null : idx);
-                          if (ev.related_segment_id) {
-                            const segIdx = summary.transcripts.findIndex((s) => s.segment_id === ev.related_segment_id);
-                            if (segIdx !== -1) setSelectedSegmentIdx(segIdx);
+                          if (isSelected) {
+                            setSelectedEventIdx(null);
+                            setSelectedSegmentIdx(null);
+                            return;
                           }
+                          setSelectedEventIdx(idx);
+                          let segIdx = ev.related_segment_id
+                            ? summary.transcripts.findIndex((s) => s.segment_id === ev.related_segment_id)
+                            : -1;
+                          if (segIdx === -1) {
+                            const evTime = ev.occurred_at_sec ?? ev.time;
+                            segIdx = summary.transcripts.findIndex((s) => {
+                              const start = s.speech_start_sec ?? s.timestamp;
+                              const end = s.speech_end_sec ?? start + s.duration_sec;
+                              return evTime >= start - 1 && evTime <= end + 1;
+                            });
+                          }
+                          setSelectedSegmentIdx(segIdx !== -1 ? segIdx : null);
                         }}
                         style={{
                           backgroundColor: isSelected ? 'var(--studio-surface-hover)' : 'var(--studio-surface-subtle)',
-                          borderColor: isSelected ? 'var(--studio-accent)' : 'var(--studio-border)',
+                          borderColor: isSelected
+                            ? 'var(--studio-accent)'
+                            : ev.type === 'wpm_fast' || ev.type === 'vision_deviation'
+                              ? 'rgba(245, 158, 11, 0.35)'
+                              : ev.type === 'stt_failed' || ev.type === 'system_issue'
+                                ? 'rgba(244, 63, 94, 0.35)'
+                                : 'var(--studio-border)',
                         }}
-                        className="w-full text-left p-3 rounded-xl border transition-all space-y-1"
+                        className={cn(
+                          'w-full text-left p-3 rounded-xl border transition-all space-y-1',
+                          isSelected && 'ring-1 ring-blue-500/40'
+                        )}
                       >
-                        <div className="flex items-center justify-between text-[11px] font-['JetBrains_Mono',monospace]">
+                        <div className="flex items-center justify-between gap-2 text-[11px] font-['JetBrains_Mono',monospace]">
                           <span style={{ color: 'var(--studio-accent)' }} className="font-bold">
                             {formatSec(displayTime)}
                           </span>
-                          <span style={{ color: 'var(--studio-text-muted)' }}>{ev.type}</span>
+                          <span
+                            className={cn(
+                              'inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold',
+                              TIMELINE_TYPE_BADGE_STYLES[ev.type] ??
+                                'bg-slate-500/10 text-[var(--studio-text-muted)] border-[var(--studio-border)]'
+                            )}
+                          >
+                            {(ev.type === 'wpm_fast' || ev.type === 'wpm_slow') && <Zap size={10} />}
+                            {ev.type === 'vision_deviation' && <Compass size={10} />}
+                            {(ev.type === 'stt_failed' || ev.type === 'system_issue') && <AlertTriangle size={10} />}
+                            {TIMELINE_TYPE_LABELS[ev.type] ?? 'Ghi nhận'}
+                          </span>
                         </div>
                         <p style={{ color: 'var(--studio-text)' }} className="text-xs font-semibold">
-                          {ev.label}
+                          {ev.label.replace(/\bWPM\b/g, 'từ/phút')}
                         </p>
-                        <p style={{ color: 'var(--studio-text-secondary)' }} className="text-[11px] leading-snug">
-                          {ev.detail}
-                        </p>
+                        {ev.type === 'wpm_fast' || ev.type === 'wpm_slow' ? (
+                          <p style={{ color: 'var(--studio-text-secondary)' }} className="text-[11px] leading-snug">
+                            Mức tham khảo: {summary.target_wpm_range[0]}–{summary.target_wpm_range[1]} từ/phút
+                          </p>
+                        ) : ev.type !== 'filler' && ev.detail ? (
+                          <p style={{ color: 'var(--studio-text-secondary)' }} className="text-[11px] leading-snug">
+                            {ev.detail.replace(/\bWPM\b/g, 'từ/phút')}
+                          </p>
+                        ) : null}
                       </button>
                     );
                   })}
@@ -1043,37 +1118,6 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
                 <p style={{ color: 'var(--studio-text-muted)' }} className="text-xs py-6 text-center">
                   Không có sự kiện nào trong bộ lọc này.
                 </p>
-              )}
-
-              {/* Click-to-Inspect Context Box */}
-              {selectedEvent && (
-                <div
-                  style={{
-                    backgroundColor: 'var(--studio-surface-subtle)',
-                    borderColor: 'var(--studio-accent)',
-                  }}
-                  className="p-3.5 rounded-xl border space-y-1.5 text-xs"
-                >
-                  <div className="flex items-center justify-between">
-                    <span style={{ color: 'var(--studio-accent)' }} className="font-bold font-['JetBrains_Mono',monospace] text-[11px]">
-                      NGỮ CẢNH LỜI NÓI LIÊN QUAN
-                    </span>
-                    {selectedEvent.dispatched_at_sec !== undefined && selectedEvent.occurred_at_sec !== undefined && selectedEvent.dispatched_at_sec > selectedEvent.occurred_at_sec && (
-                      <span style={{ color: 'var(--studio-text-muted)' }} className="text-[10px] font-['JetBrains_Mono',monospace]">
-                        Xử lý xong lúc {formatSec(selectedEvent.dispatched_at_sec)}
-                      </span>
-                    )}
-                  </div>
-                  {linkedSegmentForSelectedEvent ? (
-                    <p style={{ color: 'var(--studio-text)' }} className="italic leading-relaxed">
-                      “{linkedSegmentForSelectedEvent.transcript}”
-                    </p>
-                  ) : (
-                    <p style={{ color: 'var(--studio-text-muted)' }}>
-                      Sự kiện này không gắn với đoạn phát biểu cụ thể nào.
-                    </p>
-                  )}
-                </div>
               )}
             </div>
           </div>
@@ -1087,37 +1131,28 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
               }}
               className="p-4 rounded-2xl border space-y-2 animate-fade-in"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-2 font-['JetBrains_Mono',monospace]">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2 font-['JetBrains_Mono',monospace]">
                   <span style={{ color: 'var(--studio-accent)' }} className="font-bold">
                     ĐOẠN ĐANG CHỌN #{selectedSegmentIdx + 1}/{summary.transcripts.length}
                   </span>
                   <span style={{ color: 'var(--studio-text-muted)' }}>
-                    · {formatSec(summary.transcripts[selectedSegmentIdx].speech_start_sec ?? summary.transcripts[selectedSegmentIdx].timestamp)} · {summary.transcripts[selectedSegmentIdx].wpm} WPM
+                    · {formatSec(summary.transcripts[selectedSegmentIdx].speech_start_sec ?? summary.transcripts[selectedSegmentIdx].timestamp)} · {summary.transcripts[selectedSegmentIdx].wpm == null ? 'Chưa đo được' : `${summary.transcripts[selectedSegmentIdx].wpm} từ/phút`}
                   </span>
                 </div>
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTranscriptFilter('all');
-                      setTranscriptQuery('');
-                      setActiveTab('transcript');
-                    }}
-                    style={{ color: 'var(--studio-accent)' }}
-                    className="text-xs font-bold hover:underline"
-                  >
-                    Mở trong Bản ghi đầy đủ →
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedSegmentIdx(null)}
-                    style={{ color: 'var(--studio-text-muted)' }}
-                    className="text-xs hover:text-[var(--studio-text)]"
-                  >
-                    Đóng
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedSegmentIdx(null);
+                    setSelectedEventIdx(null);
+                  }}
+                  aria-label="Đóng"
+                  title="Đóng"
+                  style={{ color: 'var(--studio-text-muted)' }}
+                  className="p-1 rounded-lg hover:bg-[var(--studio-surface-hover)] hover:text-[var(--studio-text)] transition-colors"
+                >
+                  <X size={15} />
+                </button>
               </div>
               <p style={{ color: 'var(--studio-text)' }} className="text-sm leading-relaxed">
                 {renderHighlightedTranscript(
@@ -1125,6 +1160,27 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
                   summary.transcripts[selectedSegmentIdx].fillers || []
                 )}
               </p>
+              <div
+                style={{ borderColor: 'var(--studio-border)' }}
+                className="pt-2 border-t flex justify-end"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTranscriptFilter('all');
+                    setTranscriptQuery('');
+                    setActiveTab('transcript');
+                  }}
+                  style={{
+                    color: 'var(--studio-accent)',
+                    borderColor: 'var(--studio-border)',
+                    backgroundColor: 'var(--studio-surface-subtle)',
+                  }}
+                  className="px-3 py-1.5 rounded-lg border text-xs font-semibold hover:opacity-90 transition-opacity"
+                >
+                  Mở trong Bản ghi đầy đủ →
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -1229,14 +1285,21 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
                     {/* Header: Time range, WPM, Warning & Filler Badges */}
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-['JetBrains_Mono',monospace]">
                       <div className="flex items-center gap-2">
+                        {typeof segment.question_index === 'number' && (
+                          <span
+                            style={{
+                              backgroundColor: 'var(--studio-surface)',
+                              borderColor: 'var(--studio-border)',
+                              color: 'var(--studio-text)',
+                            }}
+                            className="px-2 py-0.5 rounded-md border text-[10px] font-bold whitespace-nowrap"
+                          >
+                            Câu {segment.question_index + 1}
+                          </span>
+                        )}
                         <span style={{ color: 'var(--studio-text-muted)' }}>
                           {formatSec(startSec)} → {formatSec(endSec)} ({segment.duration_sec}s)
                         </span>
-                        {isSelected && (
-                          <span className="text-[10px] bg-blue-500 text-white font-bold px-1.5 py-0.5 rounded font-['JetBrains_Mono',monospace]">
-                            ĐANG CHỌN TỪ BIỂU ĐỒ
-                          </span>
-                        )}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
@@ -1257,7 +1320,7 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
                         )}
 
                         <span style={{ color: 'var(--studio-accent)' }} className="font-bold">
-                          {segment.wpm} WPM
+                          {segment.wpm == null ? 'Chưa đo được' : `${segment.wpm} từ/phút`}
                         </span>
                       </div>
                     </div>
@@ -1267,18 +1330,23 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
                       {renderHighlightedTranscript(segment.transcript, segment.fillers || [])}
                     </p>
 
-                    {/* Linked Warning / Alert Footnote */}
-                    {linkedEvents.length > 0 && (
+                    {/* Linked Warning / Alert Footnote (dedup WPM alerts already shown in header pill) */}
+                    {linkedEvents.some((ev) => ev.type !== 'wpm_fast' && ev.type !== 'wpm_slow') && (
                       <div
                         style={{ borderColor: 'var(--studio-border)', color: 'var(--studio-text-secondary)' }}
                         className="pt-2 border-t flex flex-wrap gap-x-4 gap-y-1 text-[11px]"
                       >
-                        {linkedEvents.map((ev, eIdx) => (
-                          <span key={eIdx} className="inline-flex items-center gap-1 text-amber-400">
-                            <ShieldAlert size={12} />
-                            Lúc {formatSec(ev.occurred_at_sec ?? ev.time)}: {ev.label} ({ev.detail})
-                          </span>
-                        ))}
+                        {linkedEvents
+                          .filter((ev) => ev.type !== 'wpm_fast' && ev.type !== 'wpm_slow')
+                          .map((ev, eIdx) => (
+                            <span key={eIdx} className="inline-flex items-center gap-1 text-amber-400">
+                              <ShieldAlert size={12} />
+                              Lúc {formatSec(ev.occurred_at_sec ?? ev.time)}: {ev.label.replace(/\bWPM\b/g, 'từ/phút')}
+                              {ev.type !== 'filler' && ev.detail && !ev.label.includes(ev.detail)
+                                ? ` (${ev.detail.replace(/\bWPM\b/g, 'từ/phút')})`
+                                : ''}
+                            </span>
+                          ))}
                       </div>
                     )}
                   </div>

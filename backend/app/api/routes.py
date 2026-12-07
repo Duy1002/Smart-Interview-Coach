@@ -23,11 +23,14 @@ async def health_check():
     from app.services.silero import _load_session
     try:
         _load_session()
-        vad_health = {"status": "ok", "engine": "silero", "sample_rate_hz": 16000}
+        vad_health = {"status": "ok", "engine": "silero", "sample_rate_hz": settings.audio_sample_rate}
     except Exception:
         vad_health = {"status": "unavailable", "engine": "silero"}
+    stt_ok = isinstance(stt_health, dict) and stt_health.get("status") == "ok"
+    vad_ok = vad_health.get("status") == "ok"
+    overall_status = "ok" if (stt_ok and vad_ok) else "degraded"
     return {
-        "status": "ok",
+        "status": overall_status,
         "service": "Smart Interview Coach Backend",
         "stt_service": stt_health,
         "vad": vad_health,
@@ -72,6 +75,7 @@ def get_system_config():
         "cooldown_seconds": settings.cooldown_seconds,
         "max_alerts_per_period": settings.max_alerts_per_period,
         "alert_period_seconds": settings.alert_period_seconds,
+        "alert_display_seconds": settings.alert_display_seconds,
         "deviation_trigger_sec": settings.deviation_trigger_sec,
         "alert_sound_enabled": settings.alert_sound_enabled,
     }
