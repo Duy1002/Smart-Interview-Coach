@@ -49,6 +49,7 @@ async def interview_websocket_endpoint(websocket: WebSocket):
     last_partial_at = 0.0
     ownership_start = 0.0
     segment_end = 0.0
+    client_start_sec: float | None = None
     continuation_from = None
     finalized_words = {}
 
@@ -165,8 +166,10 @@ async def interview_websocket_endpoint(websocket: WebSocket):
                     await send_event("error", {"code": "INVALID_AUDIO_METADATA", "message": "Audio metadata does not match the PCM16 payload."})
                     continue
                 chunk_duration = len(pcm_data) / 32000
-                # Client timestamp marks emission of this audio chunk, not STT completion.
-                end = max(audio_end, min(session.elapsed_sec, metadata["timestamp_ms"] / 1000 - session.start_time))
+                # Client timestamp uses client clock offset from start_session to eliminate client-server clock skew.
+                base_client_sec = client_start_sec if client_start_sec is not None else session.start_time
+                client_elapsed = max(0.0, metadata["timestamp_ms"] / 1000.0 - base_client_sec)
+                end = max(audio_end, min(session.elapsed_sec, client_elapsed))
                 start = max(audio_end, end - chunk_duration)
                 audio_end = end
                 voiced = silero.probability(pcm_data) >= settings.silero_threshold
@@ -188,7 +191,7 @@ async def interview_websocket_endpoint(websocket: WebSocket):
                     last_partial_at = end
                 elif not voiced and not vad_accumulator.is_speaking:
                     voiced_spans.clear()
-                elif voiced and vad_accumulator.is_speaking and end - last_partial_at >= 1.0:
+                elif voiced and vad_accumulator.is_speaking and end - last_partial_at >= 1.5:
                     voiced_dur = vad_accumulator.voiced_samples / 16000
                     if voiced_dur >= settings.silero_min_speech_sec:
                         start_b = vad_accumulator.first_voice_offset or 0
@@ -226,6 +229,7 @@ async def interview_websocket_endpoint(websocket: WebSocket):
                         await send_event("error", {"code": "INVALID_SESSION_ID", "message": "start_session requires a non-empty session_id."})
                         continue
                     session_id = requested_session_id
+                    client_start_sec = timestamp_ms / 1000.0
                     mode = data.get("mode", payload.get("mode", "B"))
                     session = InterviewSession(session_id=session_id, mode=mode)
                     session.alert_engine.muted = data.get("alerts_enabled", True) is False

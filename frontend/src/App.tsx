@@ -177,7 +177,7 @@ export function App() {
     status_message?: string | null;
     deviation_seconds?: number;
   }) => {
-    if (currentStep === 'session' && isConnected && isInSession) {
+    if (currentStep === 'session' && isConnected && isInSession && !isAiSpeakingRef.current) {
       if (metric.landmarks_reliable) {
         visionMetricCountRef.current += 1;
       }

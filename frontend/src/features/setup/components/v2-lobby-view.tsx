@@ -90,6 +90,14 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
   const [justCalibrated, setJustCalibrated] = useState(false);
   const calibratedTimerRef = useRef<number | null>(null);
 
+  const clearJustCalibrated = () => {
+    if (calibratedTimerRef.current) {
+      window.clearTimeout(calibratedTimerRef.current);
+      calibratedTimerRef.current = null;
+    }
+    setJustCalibrated(false);
+  };
+
   const handleCalibrate = () => {
     calibrateNeutral();
     setJustCalibrated(true);
@@ -413,14 +421,18 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
 
                   {faceDetected && (
                     <Button
-                      variant={neutralCalibrated ? 'success' : 'default'}
+                      variant={activeSittingPosition === 'custom' ? 'success' : 'default'}
                       size="sm"
                       onClick={handleCalibrate}
                       icon={<UserCheck size={14} />}
-                      style={{ backgroundColor: neutralCalibrated ? '#059669' : 'var(--studio-accent)' }}
+                      style={{ backgroundColor: activeSittingPosition === 'custom' ? '#059669' : 'var(--studio-accent)' }}
                       className="text-white h-8 text-xs rounded-lg shadow-sm"
                     >
-                      {justCalibrated ? '✓ Đã lưu góc mới' : neutralCalibrated ? 'Đã ghim tư thế' : 'Ghim tư thế'}
+                      {justCalibrated
+                        ? '✓ Đã lưu góc mới'
+                        : activeSittingPosition === 'custom'
+                          ? 'Đã ghim tư thế'
+                          : 'Ghim tư thế'}
                     </Button>
                   )}
                 </div>
@@ -452,16 +464,20 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
                     'text-[11px] font-medium px-2 py-0.5 rounded-md border transition-colors',
                     justCalibrated
                       ? 'bg-emerald-900/70 text-emerald-200 border-emerald-500/70'
-                      : neutralCalibrated
+                      : activeSittingPosition === 'custom'
                         ? 'bg-emerald-950/50 text-emerald-300 border-emerald-800/60'
                         : 'bg-slate-900/60 text-slate-300 border-slate-700/60'
                   )}
                 >
                   {justCalibrated
                     ? '✓ Đã lưu góc ngồi mới'
-                    : neutralCalibrated
-                      ? '✓ Đã ghim góc ngồi'
-                      : 'Đang dùng góc thẳng mặc định'}
+                    : activeSittingPosition === 'custom'
+                      ? 'Đang dùng: Tự đo góc ngồi'
+                      : activeSittingPosition === 'angled'
+                        ? 'Đang dùng: Đặt lệch bên'
+                        : activeSittingPosition === 'low_camera'
+                          ? 'Đang dùng: Dưới tầm mắt'
+                          : 'Đang dùng: Trước mặt'}
                 </span>
               </div>
             </div>
@@ -484,7 +500,10 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
               {neutralCalibrated && (
                 <button
                   type="button"
-                  onClick={resetNeutral}
+                  onClick={() => {
+                    clearJustCalibrated();
+                    resetNeutral?.();
+                  }}
                   style={{ color: 'var(--studio-text-muted)' }}
                   className="text-xs hover:text-[var(--studio-text)]"
                 >
@@ -500,50 +519,15 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
                   style={{ backgroundColor: 'var(--studio-surface-subtle)', borderColor: 'var(--studio-border)' }}
                   className="space-y-2 p-2.5 rounded-lg border"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span style={{ color: 'var(--studio-text-secondary)' }} className="text-[11px] font-medium">
-                      Vị trí đặt camera
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleCalibrate}
-                      disabled={!faceDetected}
-                      title={
-                        activeSittingPosition === 'custom'
-                          ? 'Đang dùng góc tự đo · Bấm lại để đo góc hiện tại'
-                          : 'Đo và lưu góc đầu hiện tại của bạn làm chuẩn'
-                      }
-                      style={{
-                        backgroundColor: justCalibrated
-                          ? '#065F46'
-                          : activeSittingPosition === 'custom'
-                            ? 'var(--studio-accent)'
-                            : 'var(--studio-surface)',
-                        borderColor: justCalibrated
-                          ? '#10B981'
-                          : activeSittingPosition === 'custom'
-                            ? 'var(--studio-accent)'
-                            : 'var(--studio-border-strong)',
-                        color:
-                          justCalibrated || activeSittingPosition === 'custom'
-                            ? '#FFFFFF'
-                            : 'var(--studio-text)',
-                      }}
-                      className="text-[11px] font-medium py-0.5 px-2.5 rounded border hover:opacity-95 transition-colors disabled:opacity-40"
-                    >
-                      {justCalibrated
-                        ? '✓ Đã lưu góc'
-                        : activeSittingPosition === 'custom'
-                          ? '✓ Góc tự đo'
-                          : 'Đo góc hiện tại'}
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-3 gap-1.5">
+                  <span style={{ color: 'var(--studio-text-secondary)' }} className="text-[11px] font-medium block">
+                    Vị trí đặt camera
+                  </span>
+                  <div className="grid grid-cols-2 gap-1.5">
                     {(
                       [
-                        { id: 'center', label: 'Trước mặt', title: 'Ngồi thẳng đối diện webcam (0°, 0°)' },
-                        { id: 'angled', label: 'Đặt lệch bên', title: 'Webcam hoặc màn hình đặt chếch một bên (~18°)' },
-                        { id: 'low_camera', label: 'Dưới tầm mắt', title: 'Laptop đặt thấp dưới tầm mắt (~-12°)' },
+                        { id: 'center', label: 'Trước mặt', title: 'Ngồi thẳng đối diện webcam' },
+                        { id: 'angled', label: 'Đặt lệch bên', title: 'Webcam hoặc màn hình đặt chếch một bên' },
+                        { id: 'low_camera', label: 'Dưới tầm mắt', title: 'Laptop đặt thấp dưới tầm mắt' },
                       ] as const
                     ).map((pos) => {
                       const active = activeSittingPosition === pos.id;
@@ -551,19 +535,36 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
                         <button
                           key={pos.id}
                           type="button"
-                          onClick={() => applySittingPosition?.(pos.id)}
+                          onClick={() => {
+                            clearJustCalibrated();
+                            applySittingPosition?.(pos.id);
+                          }}
                           title={pos.title}
                           style={{
                             backgroundColor: active ? 'var(--studio-accent)' : 'var(--studio-surface)',
                             borderColor: active ? 'var(--studio-accent)' : 'var(--studio-border)',
                             color: active ? '#fff' : 'var(--studio-text-secondary)',
                           }}
-                          className="py-1.5 px-1.5 rounded-md border text-center text-[11px] font-medium transition-colors"
+                          className="py-1.5 px-2 rounded-md border text-center text-[11px] font-medium transition-colors"
                         >
                           {pos.label}
                         </button>
                       );
                     })}
+                    <button
+                      type="button"
+                      onClick={handleCalibrate}
+                      disabled={!faceDetected}
+                      title="Đo và lưu góc đầu hiện tại của bạn làm chuẩn"
+                      style={{
+                        backgroundColor: activeSittingPosition === 'custom' ? 'var(--studio-accent)' : 'var(--studio-surface)',
+                        borderColor: activeSittingPosition === 'custom' ? 'var(--studio-accent)' : 'var(--studio-border)',
+                        color: activeSittingPosition === 'custom' ? '#fff' : 'var(--studio-text-secondary)',
+                      }}
+                      className="py-1.5 px-2 rounded-md border text-center text-[11px] font-medium transition-colors disabled:opacity-40"
+                    >
+                      Tự đo góc ngồi
+                    </button>
                   </div>
                 </div>
 
@@ -578,9 +579,9 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
                   <div className="grid grid-cols-3 gap-1.5">
                     {(
                       [
-                        { id: 'standard', label: 'Vừa phải', title: 'Khuyên dùng: cho phép quay đầu nhẹ tự nhiên (±25°/±20°)' },
-                        { id: 'strict', label: 'Nghiêm ngặt', title: 'Nhắc sớm khi hơi quay mặt khỏi webcam (±18°/±15°)' },
-                        { id: 'relaxed', label: 'Thoải mái', title: 'Cho phép cử động đầu rộng hơn khi suy nghĩ (±30°/±25°)' },
+                        { id: 'standard', label: 'Vừa phải', title: 'Cho phép nghiêng đầu nhẹ; chỉ nhắc khi quay mặt hẳn đi quá 5 giây' },
+                        { id: 'strict', label: 'Nghiêm ngặt', title: 'Chỉ cần hơi quay hoặc cúi đầu quá 5 giây là nhắc' },
+                        { id: 'relaxed', label: 'Thoải mái', title: 'Thoải mái quay đầu suy nghĩ hoặc liếc ghi chú ngắn' },
                       ] as const
                     ).map((preset) => {
                       const active = activePreset === preset.id;
@@ -604,10 +605,10 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
                   </div>
                   <p style={{ color: 'var(--studio-text-muted)' }} className="text-[11px] leading-snug">
                     {activePreset === 'strict'
-                      ? 'Nhắc ngay nếu bạn quay mặt khỏi ống kính hơn 5 giây (phù hợp luyện phỏng vấn nghiêm túc).'
+                      ? 'Chỉ cần hơi quay hoặc cúi đầu quá 5 giây là nhắc.'
                       : activePreset === 'relaxed'
-                        ? 'Cho phép quay đầu thoải mái hơn để suy nghĩ hoặc nhìn ghi chú ngắn.'
-                        : 'Khuyên dùng: nhắc khi quay mặt khỏi camera liên tục hơn 5 giây.'}
+                        ? 'Thoải mái quay đầu suy nghĩ hoặc liếc ghi chú ngắn.'
+                        : 'Cho phép nghiêng đầu nhẹ; chỉ nhắc khi quay mặt hẳn đi quá 5 giây.'}
                   </p>
                 </div>
 

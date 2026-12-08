@@ -54,6 +54,8 @@ export function useAudioRecorder(onPcmChunk?: (pcm: ArrayBuffer) => void) {
         await audioCtx.resume();
       }
 
+      const actualSampleRate = audioCtx.sampleRate || 16000;
+      const targetSampleRate = 16000;
       const source = audioCtx.createMediaStreamSource(stream);
       sourceRef.current = source;
       // 2048 buffer size gives ~128ms chunks at 16kHz
@@ -62,18 +64,38 @@ export function useAudioRecorder(onPcmChunk?: (pcm: ArrayBuffer) => void) {
 
       processor.onaudioprocess = (e) => {
         const inputData = e.inputBuffer.getChannelData(0);
-        
+
         // Calculate volume / level for visualizer
         let sum = 0;
-        const pcm16 = new Int16Array(inputData.length);
         for (let i = 0; i < inputData.length; i++) {
           const s = Math.max(-1, Math.min(1, inputData[i]));
           sum += s * s;
-          pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
         }
         const rms = Math.sqrt(sum / inputData.length);
         const level = Math.min(100, Math.round(rms * 400));
         setAudioLevel(level);
+
+        let samplesForPcm: Float32Array = inputData;
+        if (actualSampleRate !== targetSampleRate && inputData.length > 0) {
+          const ratio = actualSampleRate / targetSampleRate;
+          const outLen = Math.max(1, Math.floor(inputData.length / ratio));
+          const resampled = new Float32Array(outLen);
+          const lastIdx = inputData.length - 1;
+          for (let i = 0; i < outLen; i++) {
+            const pos = i * ratio;
+            const left = Math.floor(pos);
+            const right = left < lastIdx ? left + 1 : lastIdx;
+            const frac = pos - left;
+            resampled[i] = inputData[left] * (1 - frac) + inputData[right] * frac;
+          }
+          samplesForPcm = resampled;
+        }
+
+        const pcm16 = new Int16Array(samplesForPcm.length);
+        for (let i = 0; i < samplesForPcm.length; i++) {
+          const s = Math.max(-1, Math.min(1, samplesForPcm[i]));
+          pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+        }
 
         if (onPcmChunkRef.current && pcm16.buffer) {
           onPcmChunkRef.current(pcm16.buffer);

@@ -80,6 +80,12 @@ class InterviewSession:
         now = time.time()
         if active:
             self.mark_turn_boundary()
+            self._accumulate_vision_interval(max(0.0, now - self.start_time), closing=True)
+            self.last_vision_sample_time = None
+            self.is_currently_deviated = False
+            self.deviation_started_at = None
+            self.vision_window_history.clear()
+            self.deviation_alert_armed = True
             if self.ai_turn_started_at is None:
                 self.ai_turn_started_at = now
         else:
@@ -389,6 +395,8 @@ class InterviewSession:
 
         Client deviation_seconds is diagnostic only. Unknown intervals are excluded.
         """
+        if self.ai_turn_started_at is not None:
+            return None
         t = self.elapsed_sec if timestamp is None else timestamp
         if self.last_vision_sample_time is not None and t < self.last_vision_sample_time:
             return None

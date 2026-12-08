@@ -39,6 +39,19 @@ class LLMCoachService:
                     keys.append(k)
         return keys
 
+    def _is_unclear_or_filler_only(self, text: str) -> bool:
+        """Detect noise, mic checks, or repeated filler-only speech before calling external LLMs."""
+        noise_tokens = {
+            "ừm", "ừ", "à", "ờ", "ờm", "hừm", "hm", "hmm", "ồ", "á", "thì", "là",
+            "alo", "alô", "test", "tét", "ơi", "ơ", "ê", "a",
+        }
+        tokens = re.findall(
+            r"[\wàáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệđìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵ]+",
+            text.lower(),
+        )
+        meaningful = [t for t in tokens if t not in noise_tokens]
+        return len(meaningful) < 3 or len(set(meaningful)) < 2
+
     async def generate_followup(
         self,
         current_question: str,
@@ -63,6 +76,15 @@ class LLMCoachService:
                 "followup_question": "Bạn có thể chia sẻ thêm chi tiết cụ thể hơn về phần này được không?",
                 "source": "rule_based",
                 "reasoning": "Câu trả lời quá ngắn, nhắc người dùng chia sẻ thêm.",
+            }
+
+        # Instant local fast-path for gibberish, mic test, or filler-only transcripts (0ms latency)
+        if self._is_unclear_or_filler_only(cleaned_answer):
+            return {
+                "success": True,
+                "followup_question": "Hình như tín hiệu vừa rồi chưa rõ ý bạn lắm — bạn có thể chia sẻ lại ngắn gọn trọng tâm cho câu hỏi này được không?",
+                "source": "rule_based_unclear",
+                "reasoning": "Phát hiện tín hiệu mơ hồ hoặc chỉ có từ đệm/thử mic.",
             }
 
         # 1. Try primary LLM provider with key failover
@@ -207,6 +229,11 @@ Hãy đưa ra 1 câu hỏi tiếp nối duy nhất."""
                                 return clean_text, target_model, masked_key
                             else:
                                 logger.warning(f"Key #{idx+1} returned incomplete output: '{clean_text}'")
+                    elif response.status_code == 503:
+                        logger.warning(
+                            f"Model {target_model} unavailable (503) on key #{idx+1} ({masked_key}); failing over immediately to backup provider."
+                        )
+                        break
                     else:
                         logger.warning(
                             f"Key #{idx+1} ({masked_key}) failed with status {response.status_code}: {response.text}. Switching to next key..."
@@ -299,24 +326,29 @@ Hãy đưa ra 1 câu hỏi tiếp nối duy nhất."""
         """Select a scenario-specific follow-up question."""
 
         if scenario == "ai_intern":
-            # 1. Bias - Variance Tradeoff (MUST match before general overfitting/variance)
-            if "tradeoff" in q_lower or "đánh đổi" in q_lower or ("bias" in q_lower and ("variance" in q_lower or "phương sai" in q_lower)):
-                # Detect candidate's answer mentioning bias/variance, error minimization, balance, or STT 'vios'
-                if any(w in ans_lower for w in ["cân bằng", "đơn giản", "tổng sai số", "nhỏ nhất", "vios", "bias", "phương sai", "variance", "underfitting", "overfitting"]):
-                    return "Bạn đã giải thích đúng trọng tâm về điểm cân bằng giữa Bias và Variance. Vậy khi một mô hình gặp hiện tượng High Variance (phương sai cao), việc thu thập thêm dữ liệu (collect more data) có giúp cải thiện được không và tại sao?"
-                return "Bạn có thể nêu một ví dụ trực quan: giữa mô hình Linear Regression và Deep Decision Tree, mô hình nào có xu hướng thiên về High Bias và mô hình nào thiên về High Variance?"
+            # 1. Data Splitting: Train / Validation / Test
+            if any(w in q_lower for w in ["validation", "tập train", "chia dữ liệu"]):
+                if any(w in ans_lower for w in ["rò rỉ", "leakage", "tổng quát", "tinh chỉnh", "hyperparameter", "khách quan"]):
+                    return "Nếu vô tình dùng luôn tập Test trong lúc tinh chỉnh mô hình nhiều lần thì kết quả đánh giá cuối cùng có thể gặp vấn đề gì?"
+                return "Với một bộ dữ liệu có kích thước vừa phải, bạn thường chia tỉ lệ giữa Train, Validation và Test khoảng bao nhiêu phần trăm?"
 
-            # 2. Overfitting & Underfitting
+            # 2. Bias - Variance Tradeoff (kept for any legacy follow-up question context)
+            if "tradeoff" in q_lower or "đánh đổi" in q_lower or ("bias" in q_lower and ("variance" in q_lower or "phương sai" in q_lower)):
+                if any(w in ans_lower for w in ["cân bằng", "đơn giản", "tổng sai số", "nhỏ nhất", "vios", "bias", "phương sai", "variance", "underfitting", "overfitting"]):
+                    return "Khi một mô hình bị Overfitting (học quá sát dữ liệu train), việc thu thập thêm dữ liệu có giúp cải thiện được không và vì sao?"
+                return "Bạn có thể nêu một ví dụ đơn giản về sự khác nhau giữa mô hình quá đơn giản (chưa học hết mẫu) và mô hình quá phức tạp (học vẹt nhiễu)?"
+
+            # 3. Overfitting & Underfitting
             if "overfitting" in q_lower or "underfitting" in q_lower:
                 if any(w in ans_lower for w in ["regularization", "dropout", "l1", "l2", "lasso", "ridge"]):
-                    return "Khi áp dụng Regularization, bạn thường chọn hệ số lambda hay dropout rate theo phương pháp nào (Grid Search, Bayesian Optimization hay kinh nghiệm)?"
-                return "Ngoài Regularization, bạn có thể chia sẻ cụ thể hơn về cách bạn lựa chọn giữa L1 (Lasso) và L2 (Ridge) Regularization trong một bài toán thực tế không?"
+                    return "Khi dùng Dropout hoặc giảm độ phức tạp mô hình, bạn thường theo dõi chỉ số nào để biết mô hình đã đỡ bị Overfitting chưa?"
+                return "Ngoài việc điều chỉnh kiến trúc mô hình, việc bổ sung thêm dữ liệu hoặc làm sạch dữ liệu giúp giảm Overfitting như thế nào?"
 
-            # 3. Imbalanced Data & Evaluation Metrics
-            if any(w in q_lower for w in ["imbalanced", "mất cân bằng", "gian lận", "accuracy"]):
+            # 4. Imbalanced Data & Evaluation Metrics
+            if any(w in q_lower for w in ["imbalanced", "mất cân bằng", "gian lận", "accuracy", "dữ liệu lệch"]):
                 if any(m in ans_lower for m in ["f1", "precision", "recall", "auc", "roc", "confusion"]):
-                    return "Trong bài toán phát hiện gian lận thẻ tín dụng, bạn sẽ ưu tiên tối ưu Precision hay Recall hơn và hậu quả của việc dự đoán sai (False Positive vs False Negative) là gì?"
-                return "Nếu dùng kỹ thuật over-sampling như SMOTE thì có rủi ro gì tiềm ẩn đối với tập dữ liệu kiểm thử không?"
+                    return "Trong bài toán phát hiện gian lận, nếu bỏ sót giao dịch gian lận gây thiệt hại lớn hơn báo nhầm, bạn sẽ ưu tiên chỉ số Precision hay Recall hơn?"
+                return "Nếu tập dữ liệu chỉ có một phần trăm mẫu dương tính, bạn có cách nào đơn giản để giúp mô hình không bị lờ đi nhóm dữ liệu ít này không?"
 
             # 4. Project Experience / Debugging (STAR)
             if any(w in q_lower for w in ["dự án", "thử thách", "dữ liệu kém", "pipeline", "làm sạch"]):
@@ -333,62 +365,62 @@ Hãy đưa ra 1 câu hỏi tiếp nối duy nhất."""
             return "Bạn có thể giải thích rõ hơn về kiến trúc mô hình hoặc giải pháp kỹ thuật cốt lõi mà bạn đã lựa chọn không?"
 
         elif scenario == "ic_design":
-            if any(w in q_lower for w in ["blocking", "non-blocking", "latch"]):
-                if any(w in ans_lower for w in ["race", "tuần tự", "flip-flop", "default", "else"]):
-                    return "Khi mô tả một khối mạch tổ hợp phức tạp bằng khối always, ngoài việc bổ sung nhánh default hay else, bạn thường khởi tạo giá trị mặc định đầu khối như thế nào để đảm bảo không sinh latch?"
-                return "Nếu lỡ sinh ra một inferred latch trong thiết kế ASIC hoặc FPGA, nó sẽ gây ra rủi ro gì về mặt timing và kiểm chứng mạch?"
+            if any(w in q_lower for w in ["tổ hợp", "tuần tự", "combinational", "sequential"]):
+                if any(w in ans_lower for w in ["clock", "xung", "flip-flop", "mux", "adder", "counter", "trạng thái", "nhớ"]):
+                    return "Vì sao trong một hệ thống số thực tế như bộ đếm hoặc đèn giao thông người ta thường phải kết hợp cả mạch tổ hợp và Flip-Flop thay vì chỉ dùng riêng mạch tổ hợp?"
+                return "Theo bạn, sự có mặt của tín hiệu xung nhịp (Clock) và phần tử nhớ ảnh hưởng như thế nào đến thời điểm đầu ra của mạch thay đổi?"
 
-            if any(w in q_lower for w in ["setup", "hold"]):
-                if any(w in ans_lower for w in ["buffer", "delay", "skew", "giảm xung", "tần số"]):
-                    return "Giả sử trên một đường dữ liệu giữa hai Flip-Flop bị vi phạm Hold Time ngay cả sau khi CTS, kỹ sư Back-end hoặc RTL có thể phối hợp điều chỉnh những yếu tố nào?"
-                return "Theo công thức kiểm tra Setup Time, độ trễ clock skew dương giữa Flip-Flop nhận và Flip-Flop phát sẽ làm tăng hay giảm biên độ an toàn?"
+            if any(w in q_lower for w in ["setup", "hold", "flip-flop"]):
+                if any(w in ans_lower for w in ["ổn định", "trước", "sau", "chốt sai", "xung nhịp", "clock"]):
+                    return "Nếu một mạch số chạy ở tần số xung nhịp quá cao khiến tín hiệu truyền không kịp trước cạnh clock kế tiếp, bạn thường xử lý đơn giản nhất bằng cách nào?"
+                return "Giữa thanh ghi nhiều Flip-Flop và mạch cổng logic cơ bản, vì sao các khối trong hệ thống số đồng bộ thường chốt dữ liệu theo cùng một cạnh xung nhịp?"
 
-            if any(w in q_lower for w in ["cdc", "clock domain", "metastability", "xung nhịp"]):
-                if any(w in ans_lower for w in ["gray", "fifo", "handshake", "2-ff", "hai tầng"]):
-                    return "Vì sao trong Asynchronous FIFO khi truyền con trỏ đọc và ghi giữa hai miền xung nhịp lại bắt buộc phải chuyển từ mã nhị phân sang mã Gray?"
-                return "Với bộ đồng bộ hai tầng Flip-Flop cho tín hiệu đơn bit, nếu tần số xung nhịp rất cao thì làm thế nào để giảm xác suất lỗi MTBF do Metastability?"
+            if any(w in q_lower for w in ["blocking", "non-blocking", "verilog"]):
+                if any(w in ans_lower for w in ["tổ hợp", "tuần tự", "flip-flop", "đồng thời", "cạnh"]):
+                    return "Nếu vô tình dùng nhầm phép gán blocking khi mô tả hai Flip-Flop nối tiếp nhau trên cùng một xung clock, kết quả mô phỏng có thể bị sai lệch như thế nào?"
+                return "Khi mô tả mạch trong Verilog, bạn thường sử dụng phần mềm nào để mô phỏng kiểm tra dạng sóng và tìm lỗi logic?"
 
-            if any(w in q_lower for w in ["gdsii", "cmos", "công suất", "synthesis", "rtl đến"]):
-                if any(w in ans_lower for w in ["cts", "leakage", "dynamic", "drc", "lvs"]):
-                    return "Trong các công nghệ bán dẫn tiên tiến dưới 28nm, kỹ thuật nào như Clock Gating hay Power Gating thường được dùng để giảm công suất động và dòng rò tĩnh?"
-                return "Ở bước Synthesis, ngoài tập tin RTL và thư viện cell chuẩn, công cụ tổng hợp cần thêm tập tin ràng buộc nào (ví dụ SDC) để tối ưu đúng yêu cầu?"
+            if any(w in q_lower for w in ["fpga", "asic"]):
+                if any(w in ans_lower for w in ["cấu hình lại", "thử nghiệm", "chi phí", "hàng loạt", "prototype"]):
+                    return "Nếu chỉ làm đề tài tốt nghiệp hoặc sản phẩm thử nghiệm số lượng ít ở phòng thí nghiệm, điểm thuận lợi lớn nhất của FPGA so với làm chip ASIC là gì?"
+                return "Trong quá trình học tập hoặc làm đồ án, bạn đã từng nạp mạch hoặc viết mã chạy thử trên kit FPGA hay vi điều khiển nào chưa?"
 
-            if any(w in q_lower for w in ["star", "fpga", "bo mạch", "đồ án"]):
-                return "Trong đồ án đó, bạn đã xây dựng testbench tự kiểm chứng (self-checking) hay xem waveform thủ công để xác nhận mạch hoạt động đúng ở các trường hợp biên?"
+            if any(w in q_lower for w in ["star", "bo mạch", "đồ án", "vi điều khiển", "mạch số"]):
+                return "Trong đồ án đó, bạn thường kiểm tra từng khối nhỏ riêng lẻ trước hay ghép toàn bộ hệ thống lại rồi mới kiểm tra lỗi?"
 
             if any(w in q_lower for w in ["giới thiệu", "bản thân", "điện tử viễn thông", "lý do"]):
-                return "Trong các mảng của thiết kế vi mạch như RTL Design, Verification hay Physical Design, kỹ năng hoặc môn học nào ở trường khiến bạn tự tin nhất?"
+                return "Trong các môn học nền tảng như Mạch số, Vi điều khiển hay Verilog, phần kiến thức hoặc bài thực hành nào khiến bạn thấy hứng thú và tự tin nhất?"
 
-            return "Bạn có thể trình bày rõ hơn về cách bạn kiểm chứng thiết kế và đánh giá các ràng buộc timing trong bài toán vừa rồi không?"
+            return "Bạn có thể chia sẻ thêm về một bài thực hành mạch số hoặc vi điều khiển đơn giản nhất mà bạn từng tự làm và chạy thành công không?"
 
         elif scenario == "backend_intern":
-            if any(w in q_lower for w in ["rest", "stateless", "put", "patch", "idempotency", "thanh toán"]):
-                if any(w in ans_lower for w in ["idempotency", "uuid", "redis", "header", "key"]):
-                    return "Khi lưu Idempotency Key trong Redis hoặc Database, bạn sẽ thiết lập thời gian sống TTL và xử lý trường hợp hai request giống hệt nhau đến song song tại cùng một mili-giây như thế nào?"
-                return "Ngoài cặp mã lỗi 401 và 403, bạn thường trả về HTTP status code nào khi API vượt quá giới hạn tần suất request hoặc dữ liệu đầu vào không hợp lệ?"
+            if any(w in q_lower for w in ["rest", "get", "post", "http", "trạng thái"]):
+                if any(w in ans_lower for w in ["200", "400", "404", "500", "tạo", "đọc", "xóa", "cập nhật"]):
+                    return "Khi viết một API đăng ký tài khoản mà người dùng gửi thiếu trường bắt buộc như email, bạn sẽ trả về mã trạng thái HTTP nào và nội dung phản hồi gồm những gì cho Frontend dễ xử lý?"
+                return "Theo bạn, điểm khác biệt cơ bản nhất giữa một request thành công (nhóm 2xx), lỗi do người dùng gửi sai (nhóm 4xx) và lỗi máy chủ (nhóm 5xx) là gì?"
 
-            if any(w in q_lower for w in ["index", "b-tree", "n cộng 1", "sql"]):
-                if any(w in ans_lower for w in ["leftmost", "join", "eager", "batch", "hàm", "like"]):
-                    return "Giả sử bạn có Composite Index trên hai cột là trạng thái và ngày tạo, vậy truy vấn chỉ lọc theo ngày tạo có tận dụng được cây Index này không và vì sao?"
-                return "Khi dùng lệnh EXPLAIN ANALYZE để kiểm tra một câu truy vấn chạy chậm, bạn thường nhìn vào những thông số nào để biết truy vấn có đang quét toàn bảng hay không?"
+            if any(w in q_lower for w in ["index", "sql", "tìm kiếm", "bảng"]):
+                if any(w in ans_lower for w in ["mục lục", "nhanh", "chậm", "ghi", "insert", "update", "dung lượng"]):
+                    return "Nếu một bảng có rất nhiều lượt đọc nhưng ít khi cập nhật dữ liệu, việc tạo Index trên cột thường dùng để tìm kiếm sẽ mang lại lợi ích gì rõ rệt nhất?"
+                return "Khi một câu truy vấn SQL trên bảng lớn chạy chậm dần theo thời gian, ngoài việc xem lại Index thì bạn thường kiểm tra thêm điều gì ở câu lệnh đó?"
 
-            if any(w in q_lower for w in ["acid", "transaction", "locking", "tồn kho", "flash sale"]):
-                if any(w in ans_lower for w in ["pessimistic", "optimistic", "for update", "version", "lock"]):
-                    return "Nếu lượng truy cập Flash Sale tăng quá cao khiến khóa hàng trên Database bị nghẽn cổ chai, bạn có phương án nào đưa việc giữ chỗ tồn kho lên Redis hoặc hàng đợi bất đồng bộ không?"
-                return "Ở mức cô lập mặc định Repeatable Read của MySQL InnoDB so với Read Committed của PostgreSQL, sự khác biệt lớn nhất khi đọc dữ liệu đồng thời là gì?"
+            if any(w in q_lower for w in ["transaction", "chuyển tiền", "rollback", "commit"]):
+                if any(w in ans_lower for w in ["commit", "rollback", "quay lui", "nhất quán", "trọn vẹn"]):
+                    return "Ngoài bài toán chuyển tiền ngân hàng, bạn có thể nêu thêm một tình huống thực tế khác trong Backend cũng cần bọc trong Transaction không?"
+                return "Nếu không dùng Transaction mà tự viết code cộng trừ từng bước rời rạc, rủi ro lớn nhất khi máy chủ bị ngắt giữa chừng là gì?"
 
-            if any(w in q_lower for w in ["cache", "redis", "penetration", "stampede", "avalanche"]):
-                if any(w in ans_lower for w in ["bloom", "mutex", "jitter", "ttl", "null", "singleflight"]):
-                    return "Khi cập nhật dữ liệu trong Database với mô hình Cache-Aside, bạn chọn cập nhật lại giá trị trong Cache hay xóa Cache đi, và vì sao cách còn lại dễ gây sai lệch dữ liệu hơn?"
-                return "Nếu một máy chủ Redis bị mất kết nối đột ngột trong giờ cao điểm, hệ thống Backend của bạn cần cơ chế gì để tránh toàn bộ lưu lượng đổ sập xuống Database?"
+            if any(w in q_lower for w in ["cache", "redis", "bộ nhớ đệm"]):
+                if any(w in ans_lower for w in ["ram", "nhanh", "giảm tải", "ttl", "xóa", "cũ"]):
+                    return "Giả sử bạn dùng Redis để lưu danh sách sản phẩm bán chạy và đặt thời gian hết hạn là 5 phút, vậy nếu quản trị viên vừa sửa giá một sản phẩm thì bạn xử lý ra sao?"
+                return "Những loại dữ liệu nào trong một website thông thường phù hợp nhất để đưa vào Cache, và loại nào không nên Cache?"
 
-            if any(w in q_lower for w in ["star", "deadlock", "hiệu năng", "sự cố"]):
-                return "Sau khi xử lý dứt điểm sự cố hiệu năng đó, bạn đã thêm chỉ số giám sát hay bài kiểm thử nào để đảm bảo lỗi tương tự không tái diễn khi triển khai tính năng mới?"
+            if any(w in q_lower for w in ["star", "500", "chậm", "sự cố", "debug"]):
+                return "Khi đọc log và xác định được nguyên nhân lỗi API đó, bạn đã kiểm tra lại bằng cách nào để chắc chắn sau khi sửa thì không phát sinh lỗi ở chỗ khác?"
 
             if any(w in q_lower for w in ["giới thiệu", "bản thân", "framework"]):
-                return "Trong các dự án Backend bạn vừa chia sẻ, phần thiết kế nào về cơ sở dữ liệu hoặc xử lý đồng thời khiến bạn tốn nhiều công sức tối ưu nhất?"
+                return "Trong dự án Backend bạn vừa nêu, phần xây dựng API hay kết nối cơ sở dữ liệu khiến bạn học được nhiều kinh nghiệm thực tế nhất?"
 
-            return "Nếu lưu lượng người dùng vào hệ thống của bạn tăng gấp mười lần trong thời gian ngắn, theo bạn thành phần nào ở tầng Backend sẽ nghẽn đầu tiên và bạn xử lý ra sao?"
+            return "Nếu API bạn viết phản hồi hơi chậm khi danh sách dữ liệu bắt đầu nhiều lên, bạn sẽ ưu tiên kiểm tra những bước nào đầu tiên?"
 
         elif scenario == "math_teacher_intern":
             if any(w in q_lower for w in ["khái niệm", "công thức", "hàm số", "pytago", "bản chất"]):

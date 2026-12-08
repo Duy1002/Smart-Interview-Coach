@@ -602,7 +602,7 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
 
   const { wpm: latestWpm, windowSec: wpmWindowSec, emptyLabel: wpmEmptyLabel } = useRecentWpm(transcripts, liveWpm);
   const triggerSec = thresholds?.deviationTriggerSeconds || 5.0;
-  const isEyeDeviated = isWindowDeviated || deviationSeconds >= triggerSec;
+  const isEyeDeviated = !shouldMuteMic && (isWindowDeviated || deviationSeconds >= triggerSec);
 
   // Track recent filler words from newest transcript segment (Mode B only, single 2.5s pulse per event)
   const latestSegment = transcripts[transcripts.length - 1];
