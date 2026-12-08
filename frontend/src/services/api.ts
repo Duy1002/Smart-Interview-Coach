@@ -52,6 +52,7 @@ export function generateFollowup(input: {
   current_question: string;
   candidate_answer: string;
   scenario: string;
+  previous_followups?: string[];
 }): Promise<FollowupResult> {
   return requestJson<FollowupResult>('/api/generate-followup', {
     method: 'POST',

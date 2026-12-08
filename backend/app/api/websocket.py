@@ -150,15 +150,18 @@ async def interview_websocket_endpoint(websocket: WebSocket):
             # Handle Binary: PCM16 audio chunk from browser mic
             if "bytes" in message and message["bytes"]:
                 if not pending_audio:
+                    logger.warning("AUDIO_METADATA_REQUIRED for session %s (%d bytes)", session_id, len(message["bytes"]))
                     await send_event("error", {"code": "AUDIO_METADATA_REQUIRED", "message": "Audio binary must follow an audio_chunk metadata event."})
                     continue
                 pcm_data = message["bytes"]
                 metadata, pending_audio = pending_audio, None
                 if metadata.get("session_id") != session_id or not session or not session.is_active:
+                    logger.warning("AUDIO_SESSION_MISMATCH: got %s, expected %s", metadata.get("session_id"), session_id)
                     await send_event("error", {"code": "AUDIO_SESSION_MISMATCH", "message": "Audio metadata does not match an active session."})
                     continue
                 audio_info = metadata.get("data") or {}
                 if audio_info.get("encoding") != "pcm_s16le" or audio_info.get("sample_rate_hz") != 16000 or audio_info.get("channels") != 1 or audio_info.get("byte_length") != len(pcm_data):
+                    logger.warning("INVALID_AUDIO_METADATA for session %s: %s (actual bytes=%d)", session_id, audio_info, len(pcm_data))
                     await send_event("error", {"code": "INVALID_AUDIO_METADATA", "message": "Audio metadata does not match the PCM16 payload."})
                     continue
                 chunk_duration = len(pcm_data) / 32000
@@ -265,7 +268,12 @@ async def interview_websocket_endpoint(websocket: WebSocket):
 
                 elif msg_type == "ai_turn":
                     if session and session.is_active:
-                        session.set_ai_turn(bool(data.get("active", payload.get("active", False))))
+                        active = bool(data.get("active", payload.get("active", False)))
+                        session.set_ai_turn(active)
+                        silero.reset()
+                        vad_accumulator._reset()
+                        voiced_spans.clear()
+                        last_partial_at = session.elapsed_sec
 
                 elif msg_type == "set_question":
                     if session and session.is_active:
@@ -275,8 +283,10 @@ async def interview_websocket_endpoint(websocket: WebSocket):
 
                 elif msg_type == "audio_chunk":
                     if pending_audio is not None:
+                        logger.warning("AUDIO_PAYLOAD_MISSING for session %s", session_id)
                         await send_event("error", {"code": "AUDIO_PAYLOAD_MISSING", "message": "Previous audio_chunk metadata was not followed by binary data."})
                     elif not session or not session.is_active or msg_session_id != session_id:
+                        logger.warning("SESSION_ID_MISMATCH on audio_chunk: got %s, expected %s", msg_session_id, session_id)
                         await send_event("error", {"code": "SESSION_ID_MISMATCH", "message": "Audio metadata requires the active session_id."})
                     else:
                         pending_audio = payload

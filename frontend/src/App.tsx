@@ -217,7 +217,7 @@ export function App() {
       if (!started) throw new Error('Backend chưa xác nhận bắt đầu phiên. Hãy kiểm tra kết nối rồi thử lại.');
       if (reportTimerRef.current) window.clearTimeout(reportTimerRef.current);
       visionMetricCountRef.current = 0;
-      isAiSpeakingRef.current = false;
+      isAiSpeakingRef.current = true;
       setCompletedHasVisionData(false);
       setCompletedSummary(null);
       setCurrentStep('session');
@@ -267,7 +267,7 @@ export function App() {
       total_speaking_duration_sec: Math.round(totalSpeakingSec * 10) / 10,
       total_words_count: totalWords,
       average_wpm: avgWpm,
-      target_wpm_range: [110, 165],
+      target_wpm_range: [110, 175],
       gaze_contact_percentage: null,
       fillers: {
         total_count: totalFillers,

@@ -24,11 +24,11 @@ class Settings(BaseModel):
     min_speech_duration_sec: float = float(os.getenv("MIN_SPEECH_DURATION_SEC", "0.8"))
 
     # Speech Metrics Thresholds
-    wpm_window_sec: float = Field(default=float(os.getenv("WPM_WINDOW_SEC", "7")), ge=5, le=20)
+    wpm_window_sec: float = Field(default=float(os.getenv("WPM_WINDOW_SEC", "5")), ge=5, le=20)
     target_wpm_min: float = float(os.getenv("TARGET_WPM_MIN", "110.0"))
-    target_wpm_max: float = float(os.getenv("TARGET_WPM_MAX", "165.0"))
+    target_wpm_max: float = float(os.getenv("TARGET_WPM_MAX", "175.0"))
     wpm_slow_alert_threshold: float = float(os.getenv("WPM_SLOW_THRESHOLD", "90.0"))
-    wpm_fast_alert_threshold: float = float(os.getenv("WPM_FAST_THRESHOLD", "190.0"))
+    wpm_fast_alert_threshold: float = float(os.getenv("WPM_FAST_THRESHOLD", "195.0"))
 
     # Filler Words
     vietnamese_fillers: list[str] = [

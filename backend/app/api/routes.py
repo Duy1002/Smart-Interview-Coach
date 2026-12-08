@@ -1,7 +1,7 @@
 """REST API routes for Smart Interview Coach."""
 
 from typing import Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response, StreamingResponse
 from app.config import settings
@@ -85,6 +85,7 @@ class FollowupRequest(BaseModel):
     current_question: str
     candidate_answer: str
     scenario: Optional[str] = "ai_intern"
+    previous_followups: list[str] = Field(default_factory=list)
     api_key: Optional[str] = None
 
 
@@ -100,6 +101,7 @@ async def generate_followup(payload: FollowupRequest):
         current_question=payload.current_question,
         candidate_answer=payload.candidate_answer,
         scenario=payload.scenario or "ai_intern",
+        previous_followups=payload.previous_followups,
         custom_api_key=payload.api_key or "",
     )
     return result

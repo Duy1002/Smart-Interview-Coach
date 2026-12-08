@@ -44,6 +44,7 @@ class LLMCoachService:
         current_question: str,
         candidate_answer: str,
         scenario: str = "ai_intern",
+        previous_followups: list[str] | None = None,
         custom_api_key: str = "",
     ) -> dict[str, Any]:
         """
@@ -53,6 +54,7 @@ class LLMCoachService:
         """
         keys = self.get_api_keys(custom_api_key)
         cleaned_answer = candidate_answer.strip()
+        history = [q.strip() for q in (previous_followups or []) if q and q.strip()]
 
         # If candidate hasn't spoken enough yet
         if len(cleaned_answer.split()) < 3:
@@ -70,6 +72,7 @@ class LLMCoachService:
                 current_question=current_question,
                 candidate_answer=cleaned_answer,
                 scenario=scenario,
+                previous_followups=history,
             )
             if result_text:
                 return {
@@ -91,6 +94,7 @@ class LLMCoachService:
                 current_question=current_question,
                 candidate_answer=cleaned_answer,
                 scenario=scenario,
+                previous_followups=history,
                 api_base_url=backup_url,
                 model_name=backup_model,
             )
@@ -108,6 +112,7 @@ class LLMCoachService:
             current_question=current_question,
             candidate_answer=cleaned_answer,
             scenario=scenario,
+            previous_followups=history,
         )
         return {
             "success": True,
@@ -122,6 +127,7 @@ class LLMCoachService:
         current_question: str,
         candidate_answer: str,
         scenario: str,
+        previous_followups: list[str] | None = None,
         api_base_url: str | None = None,
         model_name: str | None = None,
     ) -> tuple[str | None, str | None, str | None]:
@@ -140,13 +146,21 @@ Nhiệm vụ của bạn là lắng nghe câu trả lời của ứng viên cho 
 [YÊU CẦU BẮT BUỘC]:
 1. Đặt DUY NHẤT 1 câu hỏi tiếp nối bằng tiếng Việt, CÂU HỎI PHẢI HOÀN CHỈNH Ý VÀ KẾT THÚC BẰNG DẤU CHẤM HỎI (?). Tuyệt đối không dừng giữa chừng.
 2. Nếu câu trả lời quá ngắn, chỉ có tạp âm, từ đệm hoặc không rõ nghĩa/lạc đề: tuyệt đối KHÔNG khen giả tạo hay nói "Không sao...". Hãy lịch sự báo tín hiệu vừa rồi chưa rõ và mời ứng viên nói lại ngắn gọn trọng tâm câu hỏi (ví dụ: "Hình như tín hiệu vừa rồi chưa rõ ý bạn lắm — bạn có thể chia sẻ lại ngắn gọn trọng tâm cho câu hỏi này được không?").
-3. Nếu ứng viên trả lời tốt: đào sâu vào chi tiết kỹ thuật hoặc số liệu cụ thể (STAR).
-4. Ngắn gọn, súc tích (15 - 35 từ), giọng điệu lịch sự, khích lệ.
-5. KHÔNG mào đầu rườm rà (không viết "Chào bạn", "Cảm ơn bạn"). Đi thẳng vào nội dung câu hỏi.
-6. Lưu ý quan trọng: Câu trả lời được nhận diện từ giọng nói (STT), có thể xuất hiện từ đồng âm phát âm tiếng Anh (ví dụ: 'vios' là 'bias', 'ô-vơ-fit' là 'overfitting'). Hãy hiểu theo ngữ cảnh để bám sát ý ứng viên và câu hỏi gốc."""
+3. Khi ứng viên thừa nhận chưa rõ / chưa biết / chưa có kinh nghiệm / chưa làm nhiều về một mảng: tuyệt đối KHÔNG xoáy sâu hay hỏi lặp lại về kinh nghiệm trong mảng đó. Hãy chuyển nhẹ nhàng sang 1 câu hỏi CƠ BẢN, DỄ TRẢ LỜI HƠN (như khái niệm nền tảng ứng viên hiểu, cách ứng viên dự định tìm hiểu thêm, hoặc một phần liên quan mà ứng viên đã từng làm ở đồ án/học tập).
+4. Nếu ứng viên trả lời tốt: đào sâu vào chi tiết kỹ thuật hoặc số liệu cụ thể (STAR).
+5. Không hỏi lặp: tuyệt đối không lặp lại câu hỏi hoặc lặp ý với danh sách [CÁC CÂU HỎI ĐÃ HỎI TRƯỚC ĐÓ]; hãy khai thác góc nhìn mới.
+6. Ngắn gọn, súc tích (15 - 35 từ), giọng điệu lịch sự, khích lệ.
+7. KHÔNG mào đầu rườm rà (không viết "Chào bạn", "Cảm ơn bạn"). Đi thẳng vào nội dung câu hỏi.
+8. Lưu ý quan trọng: Câu trả lời được nhận diện từ giọng nói (STT), có thể xuất hiện từ đồng âm phát âm tiếng Anh (ví dụ: 'vios' là 'bias', 'ô-vơ-fit' là 'overfitting', 'ml of' là 'MLOps'). Hãy hiểu theo ngữ cảnh để bám sát ý ứng viên và câu hỏi gốc."""
+
+        cleaned_history = [q.strip() for q in (previous_followups or []) if q and q.strip()]
+        history_block = ""
+        if cleaned_history:
+            history_lines = "\n".join(f"- {q}" for q in cleaned_history)
+            history_block = f"\n\n[CÁC CÂU HỎI ĐÃ HỎI TRƯỚC ĐÓ]:\n{history_lines}"
 
         user_content = f"""[CÂU HỎI VỪA HỎI]:
-"{current_question}"
+"{current_question}"{history_block}
 
 [CÂU TRẢ LỜI CỦA ỨNG VIÊN (TỪ HỆ THỐNG NHẬN DIỆN GIỌNG NÓI)]:
 "{candidate_answer}"
@@ -205,15 +219,84 @@ Hãy đưa ra 1 câu hỏi tiếp nối duy nhất."""
         logger.error("All configured LLM API keys failed or were exhausted.")
         return None, None, None
 
+    def _pick_non_repeating(self, candidates: list[str], seen_norm: set[str]) -> str:
+        """Return the first candidate question not present in seen_norm."""
+        for candidate in candidates:
+            if candidate.strip().lower() not in seen_norm:
+                return candidate
+        return candidates[-1]
+
     def _smart_fallback(
         self,
         current_question: str,
         candidate_answer: str,
         scenario: str,
+        previous_followups: list[str] | None = None,
     ) -> str:
         """Context-aware fallback question generation based on NLP heuristics."""
         ans_lower = candidate_answer.lower()
         q_lower = current_question.lower()
+        prev_norm = {q.strip().lower() for q in (previous_followups or []) if q and q.strip()}
+        if current_question and current_question.strip():
+            prev_norm.add(current_question.strip().lower())
+
+        step_down_by_scenario: dict[str, list[str]] = {
+            "ai_intern": [
+                "Không sao cả — ở góc độ nền tảng, theo bạn phần nào trong quy trình làm mô hình AI (chuẩn bị dữ liệu, huấn luyện hay đánh giá kết quả) là bạn tự tin hoặc đã từng thực hành rõ nhất?",
+                "Nếu sắp tới bạn bắt đầu tự tìm hiểu thêm về phần bạn vừa nhắc tới, bạn sẽ ưu tiên học kiến thức nền tảng nào hoặc thử làm một ví dụ nhỏ ra sao?",
+                "Bạn có thể chia sẻ ngắn gọn về một bài tập hoặc đồ án AI cơ bản nhất mà bạn đã từng tự chạy mô hình từ đầu đến cuối không?",
+            ],
+            "ic_design": [
+                "Không sao cả — vậy trong các kiến thức nền tảng về mạch số (mạch tổ hợp, Flip-Flop hay viết Verilog cơ bản), phần nào bạn nắm vững và tự tin nhất?",
+                "Nếu cần tự bổ sung kiến thức cho phần vừa rồi trước khi làm dự án thực tế, bạn thường bắt đầu từ tài liệu hay bài mô phỏng nhỏ nào?",
+                "Bạn có thể mô tả ngắn gọn một bài thực hành thiết kế mạch hoặc testbench đơn giản mà bạn từng trực tiếp thực hiện ở trường không?",
+            ],
+            "backend_intern": [
+                "Không sao cả — vậy ở mức cơ bản khi xây dựng một API CRUD hoặc làm việc với cơ sở dữ liệu, phần nào bạn đã từng tự tay code quen thuộc nhất?",
+                "Nếu sắp tới được giao tìm hiểu phần bạn vừa nêu từ đầu, bạn dự định sẽ học khái niệm nào trước và thử nghiệm với một ví dụ nhỏ ra sao?",
+                "Bạn có thể mô tả luồng đi đơn giản của một request từ lúc client gọi API đến khi trả dữ liệu về trong dự án bạn quen thuộc nhất không?",
+            ],
+            "general_hr": [
+                "Không sao cả — vậy trong quá trình học tập hoặc làm việc nhóm gần đây, tình huống đơn giản nào giúp bạn rèn luyện kỹ năng phối hợp rõ nhất?",
+                "Khi gặp một chủ đề hoặc kỹ năng mới mà bạn chưa từng làm qua, cách bạn thường làm để bắt đầu làm quen là gì?",
+                "Bạn có thể chia sẻ một thói quen học tập hoặc làm việc đơn giản giúp bạn giữ nhịp tốt khi tiếp cận công việc mới không?",
+            ],
+            "math_teacher_intern": [
+                "Không sao cả — vậy ở mức đơn giản nhất khi hướng dẫn một em học sinh làm bài tập Toán cơ bản, bạn thường bắt đầu kiểm tra từ bước nào trước?",
+                "Nếu chưa từng đứng lớp chính thức trước đó, bạn hình dung bước chuẩn bị đầu tiên cho một tiết dạy Toán 45 phút sẽ gồm những việc gì?",
+                "Theo bạn, phẩm chất hoặc kỹ năng giao tiếp nào quan trọng nhất để học sinh cảm thấy thoải mái khi học Toán với giáo viên trẻ?",
+            ],
+        }
+        generic_alternatives = [
+            "Nếu tóm gọn lại bằng một ví dụ thực tế gần gũi nhất mà bạn từng trực tiếp làm, bạn sẽ chọn trải nghiệm nào và vì sao?",
+            "Trong những phần bạn đã tự tin nhất hiện tại, điều gì giúp bạn giải thích rõ ràng nhất cho người khác?",
+            "Nếu có thêm một tuần để chuẩn bị kỹ hơn cho chủ đề này, bạn sẽ chọn củng cố phần kiến thức nào trước tiên?",
+        ]
+
+        uncertainty_markers = (
+            "chưa làm",
+            "chưa biết",
+            "chưa rõ",
+            "chưa có kinh nghiệm",
+            "chưa từng",
+            "không rõ",
+            "không biết",
+            "chưa hiểu",
+            "chưa tiếp xúc",
+            "chưa thực sự",
+        )
+        if any(marker in ans_lower for marker in uncertainty_markers):
+            candidates = step_down_by_scenario.get(scenario, step_down_by_scenario["general_hr"]) + generic_alternatives
+            return self._pick_non_repeating(candidates, prev_norm)
+
+        matched = self._match_scenario_followup(q_lower, ans_lower, scenario)
+        if matched.strip().lower() in prev_norm:
+            candidates = step_down_by_scenario.get(scenario, step_down_by_scenario["general_hr"]) + generic_alternatives
+            return self._pick_non_repeating(candidates, prev_norm)
+        return matched
+
+    def _match_scenario_followup(self, q_lower: str, ans_lower: str, scenario: str) -> str:
+        """Select a scenario-specific follow-up question."""
 
         if scenario == "ai_intern":
             # 1. Bias - Variance Tradeoff (MUST match before general overfitting/variance)
@@ -306,6 +389,35 @@ Hãy đưa ra 1 câu hỏi tiếp nối duy nhất."""
                 return "Trong các dự án Backend bạn vừa chia sẻ, phần thiết kế nào về cơ sở dữ liệu hoặc xử lý đồng thời khiến bạn tốn nhiều công sức tối ưu nhất?"
 
             return "Nếu lưu lượng người dùng vào hệ thống của bạn tăng gấp mười lần trong thời gian ngắn, theo bạn thành phần nào ở tầng Backend sẽ nghẽn đầu tiên và bạn xử lý ra sao?"
+
+        elif scenario == "math_teacher_intern":
+            if any(w in q_lower for w in ["khái niệm", "công thức", "hàm số", "pytago", "bản chất"]):
+                if any(w in ans_lower for w in ["ví dụ", "trực quan", "hình vẽ", "đồ thị", "thực tế", "gợi mở"]):
+                    return "Sau khi học sinh hiểu ví dụ trực quan đó, bạn thường dùng câu hỏi ngắn hoặc bài tập kiểm tra nhanh nào để biết cả lớp đã thực sự hiểu bản chất chưa?"
+                return "Nếu một học sinh vẫn nhầm lẫn giữa điều kiện áp dụng công thức và cách thay số, bạn sẽ chọn một ví dụ phản chứng hay hình minh họa đơn giản nào để sửa ngay cho em ấy?"
+
+            if any(w in q_lower for w in ["kế hoạch bài dạy", "giáo án", "tiết toán", "hoạt động"]):
+                if any(w in ans_lower for w in ["khởi động", "hình thành", "luyện tập", "vận dụng"]):
+                    return "Trong phần Khởi động hoặc Luyện tập của một tiết dạy Toán, nếu lớp học mất nhiều thời gian hơn dự kiến ban đầu, bạn sẽ điều chỉnh nhịp tiết dạy ra sao để vẫn kịp chốt kiến thức?"
+                return "Theo bạn, giữa phần Hình thành kiến thức mới và phần Luyện tập trên lớp, giáo viên nên phân bổ tỉ lệ thời gian như thế nào cho một tiết Toán phổ thông?"
+
+            if any(w in q_lower for w in ["phân hóa", "mất gốc", "sợ môn toán", "tiếp thu nhanh"]):
+                if any(w in ans_lower for w in ["phiếu học tập", "gợi ý", "nhóm", "phân bậc", "nhận biết", "cơ bản"]):
+                    return "Khi giao bài tập phân bậc theo từng nhóm trình độ, bạn làm thế nào để các em học sinh yếu không cảm thấy mình bị tách biệt hay tự ti trước các bạn?"
+                return "Nếu có một học sinh mất gốc từ lớp dưới ngại giơ tay phát biểu, bạn sẽ chọn thời điểm và câu hỏi mức độ nào để giúp em lấy lại sự tự tin đầu tiên?"
+
+            if any(w in q_lower for w in ["bấm máy", "máy tính", "học thêm", "lập luận"]):
+                if any(w in ans_lower for w in ["kiểm tra", "tư duy", "logic", "geogebra", "tôn trọng", "trực quan"]):
+                    return "Ngoài việc phân biệt vai trò của máy tính cầm tay và lập luận tay, bạn có ví dụ dạng bài cơ bản nào mà nếu chỉ bấm máy máy móc thì học sinh rất dễ kết luận sai không?"
+                return "Bên cạnh máy tính cầm tay, bạn đã từng thử dùng phần mềm trực quan nào như GeoGebra hoặc Desmos để minh họa đồ thị hay hình học cho học sinh chưa?"
+
+            if any(w in q_lower for w in ["star", "dạy kèm", "trợ giảng", "tập giảng", "mất tập trung"]):
+                return "Sau tình huống sư phạm đó, bạn đã thay đổi điều gì trong cách chuẩn bị bài hoặc tương tác với học sinh ở những buổi dạy tiếp theo?"
+
+            if any(w in q_lower for w in ["giới thiệu", "bản thân", "động lực", "gia sư"]):
+                return "Trong những buổi gia sư hoặc tập giảng trước đây, mảng kiến thức Toán nào (Đại số hay Hình học) bạn cảm thấy mình giảng dễ hiểu và tự tin nhất?"
+
+            return "Theo bạn, điều gì giúp một giáo viên Toán mới vào nghề vừa giữ được trật tự lớp học vừa tạo không khí thoải mái để học sinh dám đặt câu hỏi khi chưa hiểu bài?"
 
         else:  # general_hr
             if "bất đồng" in q_lower or "xung đột" in q_lower or "nhóm" in q_lower:

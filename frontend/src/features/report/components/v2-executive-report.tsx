@@ -1205,11 +1205,13 @@ export const V2ExecutiveReport: React.FC<V2ExecutiveReportProps> = ({
                       style={{
                         backgroundColor: 'var(--studio-surface-subtle)',
                         borderColor: 'var(--studio-border)',
-                        color: 'var(--studio-text-secondary)',
+                        color: hasSpeech ? 'var(--studio-text-secondary)' : 'var(--studio-text-muted)',
                       }}
                       className="p-4 rounded-xl border text-xs leading-relaxed"
                     >
-                      Tuyệt vời! Phiên này bạn giữ tốc độ ổn định trong ngưỡng {summary.target_wpm_range[0]}–{summary.target_wpm_range[1]} từ/phút và không có cảnh báo đáng chú ý.
+                      {hasSpeech
+                        ? `Tuyệt vời! Phiên này bạn giữ tốc độ ổn định trong ngưỡng ${summary.target_wpm_range[0]}–${summary.target_wpm_range[1]} từ/phút và không có cảnh báo đáng chú ý.`
+                        : 'Chưa có dữ liệu lời nói để ghi nhận các mốc đáng chú ý.'}
                     </div>
                   )}
                 </>

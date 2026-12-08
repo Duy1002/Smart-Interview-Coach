@@ -34,12 +34,13 @@ services:
     environment:
       - STT_BASE_URL=http://model-service:8091
       - STT_MODEL=gipformer-1.5
-      - WPM_WINDOW_SEC=${WPM_WINDOW_SEC:-7}
+      - WPM_WINDOW_SEC=${WPM_WINDOW_SEC:-5}
       - VISION_MAX_GAP_SEC=${VISION_MAX_GAP_SEC:-1.0}
       - SILERO_THRESHOLD=${SILERO_THRESHOLD:-0.58}
       - SILERO_MIN_SPEECH_SEC=${SILERO_MIN_SPEECH_SEC:-0.45}
       - TARGET_WPM_MIN=110.0
-      - TARGET_WPM_MAX=165.0
+      - TARGET_WPM_MAX=175.0
+      - WPM_FAST_THRESHOLD=${WPM_FAST_THRESHOLD:-195.0}
       - COOLDOWN_SECONDS=15.0
       - MAX_ALERTS_PER_PERIOD=3
       - LLM_API_BASE_URL=${LLM_API_BASE_URL:-https://api.xah.io/v1}

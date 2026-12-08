@@ -40,7 +40,7 @@ export const WelcomeLandingV2: React.FC<WelcomeLandingV2Props> = ({
             style={{ color: 'var(--studio-text-muted)' }}
             className="text-xs font-medium tracking-wide"
           >
-            Luyện tập phỏng vấn 1–1
+            Luyện tập phỏng vấn 1–1 · Độ lưu loát & Phong thái
           </p>
 
           <h1
@@ -54,7 +54,7 @@ export const WelcomeLandingV2: React.FC<WelcomeLandingV2Props> = ({
             style={{ color: 'var(--studio-text-secondary)' }}
             className="text-sm sm:text-base leading-relaxed"
           >
-            Nghe câu hỏi trực tiếp, trả lời qua micro và xem lại thống kê tốc độ nói, từ đệm cùng hướng mặt sau mỗi phiên.
+            Tập trung rèn độ lưu loát (tốc độ nói, từ đệm), phong thái trước camera (hướng nhìn) và phản xạ trả lời câu hỏi nối tiếp.
           </p>
 
           <div className="flex flex-wrap items-center gap-3 pt-2">

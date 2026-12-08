@@ -63,11 +63,11 @@ AI_INTERN_QUESTIONS: list[Question] = [
     ),
     Question(
         id="ai_q5",
-        category="Project Experience (STAR)",
+        category="Project Experience",
         topic="Xử lý dữ liệu & Debug Model",
         text="Hãy chia sẻ về một bài toán AI hoặc dự án Data Science bạn từng gặp phải vấn đề chất lượng dữ liệu kém hoặc mô hình không đạt kết quả kỳ vọng. Bạn đã xử lý như thế nào để vượt qua?",
-        hint="Áp dụng cấu trúc STAR: Situation (bài toán/dữ liệu lỗi), Task (mục tiêu cần đạt), Action (làm sạch dữ liệu, feature engineering, tinh chỉnh hyperparameter), Result (kết quả cải thiện ra sao và bài học kinh nghiệm).",
-        keywords=["Situation (dữ liệu lỗi)", "Task (mục tiêu)", "Action (làm sạch & tuning)", "Result (cải thiện & bài học)"],
+        hint="Trình bày rõ 4 ý: Bối cảnh (bài toán/dữ liệu lỗi), Mục tiêu cần đạt, Cách xử lý (làm sạch dữ liệu, feature engineering, tinh chỉnh hyperparameter), và Kết quả cải thiện kèm bài học kinh nghiệm.",
+        keywords=["Bối cảnh (dữ liệu lỗi)", "Mục tiêu cần đạt", "Cách xử lý (làm sạch & tuning)", "Kết quả & bài học"],
     ),
     Question(
         id="ai_q6",
@@ -97,8 +97,8 @@ GENERAL_HR_QUESTIONS: list[Question] = [
         category="Teamwork & Conflict",
         topic="Giải quyết mâu thuẫn trong nhóm",
         text="Khi bạn và một đồng nghiệp hoặc thành viên khác trong nhóm có bất đồng quan điểm gay gắt trong công việc, bạn đã xử lý tình huống đó như thế nào?",
-        hint="Áp dụng STAR: Nhấn mạnh thái độ lắng nghe tích cực, tôn trọng góc nhìn khác biệt, đặt mục tiêu chung lên hàng đầu và tìm giải pháp đồng thuận đôi bên cùng có lợi (win-win).",
-        keywords=["STAR", "Lắng nghe tích cực", "Đặt mục tiêu chung", "Giải pháp Win-Win"],
+        hint="Kể rõ bối cảnh, cách bạn lắng nghe tích cực, tôn trọng góc nhìn khác biệt, đặt mục tiêu chung lên hàng đầu và kết quả tìm ra giải pháp đồng thuận đôi bên cùng có lợi (win-win).",
+        keywords=["Bối cảnh bất đồng", "Lắng nghe tích cực", "Đặt mục tiêu chung", "Giải pháp Win-Win"],
     ),
     Question(
         id="hr_q3",
@@ -181,11 +181,11 @@ IC_DESIGN_QUESTIONS: list[Question] = [
     ),
     Question(
         id="ic_q6",
-        category="Project Experience (STAR)",
-        topic="Debug đồ án FPGA / Verilog (STAR)",
-        text="Hãy chia sẻ theo cấu trúc STAR về một đồ án thiết kế mạch số, vi điều khiển hoặc FPGA mà bạn từng gặp lỗi khó chịu khi mô phỏng hoặc chạy thực tế trên bo mạch, bạn đã khoanh vùng và xử lý lỗi đó ra sao?",
-        hint="Nêu rõ Situation (mô tả hệ thống, ví dụ UART/SPI/RISC-V/FSM), Task (triệu chứng lỗi khi chạy hoặc mô phỏng), Action (viết testbench kiểm chứng, soi waveform, dùng ILA hoặc kiểm tra constraint timing/pin), Result (sửa dứt điểm lỗi và bài học thiết kế).",
-        keywords=["Situation (đồ án UART/SPI/RISC-V)", "Task (lỗi mô phỏng / kit FPGA)", "Action (Testbench, Waveform, ILA)", "Result (kết quả & bài học)"],
+        category="Project Experience",
+        topic="Debug đồ án FPGA / Verilog",
+        text="Hãy kể lại một đồ án thiết kế mạch số, vi điều khiển hoặc FPGA mà bạn từng gặp lỗi khó chịu khi mô phỏng hoặc chạy thực tế trên bo mạch. Bối cảnh lúc đó ra sao, bạn đã khoanh vùng và xử lý lỗi đó như thế nào?",
+        hint="Nêu rõ Bối cảnh (mô tả hệ thống, ví dụ UART/SPI/RISC-V/FSM), Vấn đề gặp phải (triệu chứng lỗi khi chạy hoặc mô phỏng), Cách xử lý (viết testbench kiểm chứng, soi waveform, dùng ILA hoặc kiểm tra constraint timing/pin), và Kết quả sửa lỗi kèm bài học thiết kế.",
+        keywords=["Bối cảnh (UART/SPI/RISC-V)", "Lỗi mô phỏng / kit FPGA", "Cách xử lý (Testbench, Waveform)", "Kết quả & bài học"],
     ),
 ]
 
@@ -236,11 +236,66 @@ BACKEND_INTERN_QUESTIONS: list[Question] = [
     ),
     Question(
         id="be_q6",
-        category="Project Experience (STAR)",
-        topic="Debug hiệu năng & Lỗi Backend (STAR)",
-        text="Hãy kể theo cấu trúc STAR về một sự cố hiệu năng hoặc lỗi đồng bộ dữ liệu khó chịu mà bạn từng gặp trong dự án Backend, chẳng hạn như API phản hồi chậm, nghẽn truy vấn hoặc deadlock, bạn đã khoanh vùng nguyên nhân và khắc phục như thế nào?",
-        hint="Nêu Situation (hệ thống & tải), Task (triệu chứng p95 cao, timeout hay deadlock), Action (đọc log, dùng EXPLAIN ANALYZE tìm slow query, thêm index/cache hoặc sắp lại thứ tự khóa), Result (đo lường latency/throughput cải thiện trước và sau khi sửa).",
-        keywords=["Situation (API chậm / Deadlock)", "Task (mục tiêu latency)", "Action (Log, EXPLAIN, Index/Cache)", "Result (đo lường trước/sau)"],
+        category="Project Experience",
+        topic="Debug hiệu năng & Lỗi Backend",
+        text="Hãy kể lại một sự cố hiệu năng hoặc lỗi đồng bộ dữ liệu khó chịu mà bạn từng gặp trong dự án Backend, chẳng hạn như API phản hồi chậm, nghẽn truy vấn hoặc deadlock. Bối cảnh lúc đó ra sao, bạn đã khoanh vùng nguyên nhân và khắc phục như thế nào?",
+        hint="Nêu rõ Bối cảnh (hệ thống & tải), Vấn đề gặp phải (triệu chứng p95 cao, timeout hay deadlock), Cách xử lý (đọc log, dùng EXPLAIN ANALYZE tìm slow query, thêm index/cache hoặc sắp lại thứ tự khóa), và Kết quả đo lường trước/sau khi sửa.",
+        keywords=["Bối cảnh (API chậm / Deadlock)", "Mục tiêu tối ưu latency", "Cách xử lý (Log, EXPLAIN, Cache)", "Kết quả đo lường trước/sau"],
+    ),
+]
+
+
+# ---------------------------------------------------------------------------
+# KỊCH BẢN 5: THỰC TẬP GIÁO VIÊN TOÁN (MATH TEACHER INTERN)
+# ---------------------------------------------------------------------------
+MATH_TEACHER_INTERN_QUESTIONS: list[Question] = [
+    Question(
+        id="math_q1",
+        category="General / Introduction",
+        topic="Giới thiệu bản thân & Động lực sư phạm",
+        text="Bạn hãy giới thiệu ngắn gọn về bản thân, quá trình học tập hoặc kinh nghiệm gia sư, trợ giảng Toán trước đây và lý do bạn chọn theo nghề giáo viên Toán?",
+        hint="Nêu nền tảng học tập (Sư phạm Toán / Toán ứng dụng), kinh nghiệm gia sư hoặc tập giảng thực tế và điều khiến bạn yêu thích việc truyền đạt môn Toán.",
+        keywords=["Nền tảng Sư phạm Toán", "Kinh nghiệm gia sư / trợ giảng", "Động lực theo nghề giáo", "Điểm mạnh khi đứng lớp"],
+    ),
+    Question(
+        id="math_q2",
+        category="Core Pedagogy / Basic Math",
+        topic="Giải thích khái niệm Toán dễ hiểu",
+        text="Nhiều học sinh thường học thuộc lòng công thức mà không hiểu bản chất, ví dụ khi học về hàm số bậc nhất hay định lý Pytago. Bạn sẽ giải thích một khái niệm Toán cơ bản như thế nào để học sinh dễ hiểu và nhớ lâu?",
+        hint="Bắt đầu từ ví dụ trực quan gần gũi đời sống, minh họa bằng hình vẽ hoặc bảng giá trị (như đồ thị y = ax + b, tam giác vuông), dẫn dắt học sinh tự rút ra quy luật trước khi chốt công thức tổng quát.",
+        keywords=["Ví dụ gần gũi thực tế", "Minh họa trực quan / hình vẽ", "Gợi mở học sinh tự rút ra", "Chốt công thức sau bản chất"],
+    ),
+    Question(
+        id="math_q3",
+        category="Lesson Planning / GDPT 2018",
+        topic="Xây dựng kế hoạch bài dạy",
+        text="Khi chuẩn bị một giáo án hoặc kế hoạch bài dạy cho một tiết Toán 45 phút, bạn thường chia tiết học thành những phần chính nào và chú trọng nhất phần nào?",
+        hint="Trình bày bố cục mạch lạc của một tiết dạy Toán: Khởi động (gợi vấn đề/ôn bài cũ) -> Giảng kiến thức mới -> Luyện tập củng cố -> Vận dụng thực tế và dặn dò; nhấn mạnh việc giúp học sinh chủ động tham gia.",
+        keywords=["Khởi động gợi vấn đề", "Hình thành kiến thức mới", "Luyện tập củng cố", "Vận dụng thực tiễn"],
+    ),
+    Question(
+        id="math_q4",
+        category="Differentiated Instruction",
+        topic="Dạy học phân hóa theo năng lực",
+        text="Trong cùng một lớp học Toán thường có cả học sinh tiếp thu nhanh lẫn học sinh mất gốc hoặc sợ môn Toán. Với vai trò thực tập sinh đứng lớp, bạn sẽ điều chỉnh bài giảng và bài tập ra sao để cả hai nhóm đều theo kịp?",
+        hint="Phân bậc câu hỏi theo mức Nhận biết -> Thông hiểu -> Vận dụng; dùng phiếu học tập có gợi ý từng bước cho học sinh yếu để tạo tự tin, giao thêm bài tập mở rộng cho học sinh khá giỏi, kết hợp hỗ trợ theo cặp hoặc nhóm nhỏ.",
+        keywords=["Phân bậc bài tập dễ đến khó", "Phiếu gợi ý cho học sinh yếu", "Bài mở rộng cho học sinh khá", "Học nhóm / kèm cặp"],
+    ),
+    Question(
+        id="math_q5",
+        category="Classroom Management & Tech",
+        topic="Ứng dụng công cụ & Xử lý bấm máy tính",
+        text="Giả sử trong giờ giảng, một học sinh thắc mắc rằng bài này ở lớp học thêm chỉ cần bấm máy tính vài giây là ra đáp án, tại sao phải giải tay và lập luận từng bước. Bạn sẽ phản hồi thế nào ngay trên lớp?",
+        hint="Giữ thái độ tôn trọng và ghi nhận sự nhanh nhạy của học sinh; giải thích máy tính rất hữu ích để kiểm tra nhanh đáp án, nhưng giải tay giúp rèn tư duy logic và xử lý các bài toán biến đổi mà máy tính không làm thay được; kết hợp công cụ trực quan như GeoGebra.",
+        keywords=["Ghi nhận sự nhanh nhạy", "Máy tính để kiểm tra nhanh", "Giải tay rèn tư duy logic", "Kết hợp công cụ trực quan"],
+    ),
+    Question(
+        id="math_q6",
+        category="Teaching Experience",
+        topic="Xử lý tình huống sư phạm",
+        text="Hãy kể lại một lần bạn dạy kèm, trợ giảng hoặc tập giảng mà học sinh gặp khó khăn, mất tập trung hoặc hiểu sai một dạng bài Toán cơ bản. Bối cảnh lúc đó ra sao, bạn đã xử lý như thế nào và rút ra bài học gì?",
+        hint="Trình bày theo mạch: Bối cảnh (lớp/học sinh vướng mắc điều gì), Mục tiêu (giúp em hiểu bài hoặc lấy lại tập trung), Cách xử lý (kiên nhẫn tìm lỗ hổng kiến thức, đổi cách diễn đạt trực quan), và Kết quả (tiến bộ của học sinh kèm bài học nghề nghiệp).",
+        keywords=["Bối cảnh lớp học", "Mục tiêu hỗ trợ", "Cách xử lý (đổi cách giảng)", "Kết quả & bài học"],
     ),
 ]
 
@@ -288,6 +343,16 @@ SCENARIOS: dict[str, Scenario] = {
         icon="Server",
         interviewer_persona="Tech Lead / Senior Backend Engineer phỏng vấn vị trí Backend Intern / Fresher",
         questions=BACKEND_INTERN_QUESTIONS,
+    ),
+    "math_teacher_intern": Scenario(
+        id="math_teacher_intern",
+        title="Thực tập Giáo viên Toán",
+        description="Soạn giáo án, giảng khái niệm cơ bản, dạy học phân hóa và xử lý lớp học.",
+        target_role="Thực tập sinh Sư phạm Toán / Trợ giảng Toán",
+        category="Giáo dục & Sư phạm",
+        icon="BookOpen",
+        interviewer_persona="Tổ trưởng bộ môn Toán phỏng vấn vị trí Thực tập sinh Giáo viên Toán",
+        questions=MATH_TEACHER_INTERN_QUESTIONS,
     ),
 }
 
