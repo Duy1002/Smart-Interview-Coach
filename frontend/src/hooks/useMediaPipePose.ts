@@ -74,10 +74,23 @@ export function useMediaPipePose(onMetric?: (m: VisionMetric) => void) {
   const [activeSittingPosition, setActiveSittingPosition] = useState<SittingPosition>('center');
 
   const rawPoseRef = useRef({ yaw: 0, pitch: 0, roll: 0 });
+  const neutralPoseRef = useRef<{ yaw: number; pitch: number; roll: number } | null>(neutralPose);
+  const thresholdsRef = useRef<PoseThresholds>(thresholds);
+  const activePresetRef = useRef<ThresholdPreset>(activePreset);
+  const onMetricRef = useRef(onMetric);
+  neutralPoseRef.current = neutralPose;
+  thresholdsRef.current = thresholds;
+  activePresetRef.current = activePreset;
+  onMetricRef.current = onMetric;
   const landmarkerRef = useRef<FaceLandmarker | null>(null);
   const animFrameIdRef = useRef<number | null>(null);
   const videoElementRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lastDetectTimeRef = useRef<number>(0);
+  const lastVideoTimestampMsRef = useRef<number>(0);
+  const lastVideoTimeRef = useRef<number>(-1);
+  const lastBrightnessRef = useRef<number>(128);
+  const lastDevSecRef = useRef<number>(-1);
 
   // Window history: array of [startTime, endTime, wasDeviated]
   const windowHistoryRef = useRef<Array<[number, number, boolean]>>([]);
@@ -150,46 +163,72 @@ export function useMediaPipePose(onMetric?: (m: VisionMetric) => void) {
   }, []);
 
   const calibrateNeutral = useCallback(() => {
+    const nextNeutral = { ...rawPoseRef.current };
     setActiveSittingPosition('custom');
-    setNeutralPose({ ...rawPoseRef.current });
+    neutralPoseRef.current = nextNeutral;
+    setNeutralPose(nextNeutral);
+    setCurrentPose({ yaw: 0, pitch: 0, roll: 0 });
   }, []);
 
   const resetNeutral = useCallback(() => {
     setActiveSittingPosition('center');
+    neutralPoseRef.current = null;
     setNeutralPose(null);
+    setCurrentPose({ ...rawPoseRef.current });
   }, []);
 
   const applySittingPosition = useCallback((pos: 'center' | 'angled' | 'low_camera') => {
     setActiveSittingPosition(pos);
     const preset = SITTING_POSITION_PRESETS[pos];
     if (preset) {
-      setNeutralPose({ ...preset.offset });
+      const nextNeutral = { ...preset.offset };
+      neutralPoseRef.current = nextNeutral;
+      setNeutralPose(nextNeutral);
+      setCurrentPose({
+        yaw: rawPoseRef.current.yaw - nextNeutral.yaw,
+        pitch: rawPoseRef.current.pitch - nextNeutral.pitch,
+        roll: rawPoseRef.current.roll - nextNeutral.roll,
+      });
     }
   }, []);
 
   const setThresholdPreset = useCallback((preset: 'standard' | 'strict' | 'relaxed') => {
     setActivePreset(preset);
+    activePresetRef.current = preset;
     const conf = THRESHOLD_PRESETS[preset];
     if (conf) {
-      setThresholdsState({
+      const nextThresholds = {
         yawThreshold: conf.yaw,
         pitchThreshold: conf.pitch,
         windowSeconds: conf.window,
         deviationTriggerSeconds: conf.trigger,
-      });
+      };
+      thresholdsRef.current = nextThresholds;
+      setThresholdsState(nextThresholds);
     }
   }, []);
 
   const setThresholds = useCallback((custom: Partial<PoseThresholds>) => {
     setActivePreset('custom');
-    setThresholdsState((prev) => ({ ...prev, ...custom }));
+    activePresetRef.current = 'custom';
+    setThresholdsState((prev) => {
+      const next = { ...prev, ...custom };
+      thresholdsRef.current = next;
+      return next;
+    });
   }, []);
 
   const processVideoFrame = useCallback(
     (video: HTMLVideoElement) => {
       if (!landmarkerRef.current || video.readyState < 2) return;
 
-      const now_s = performance.now() / 1000.0;
+      const nowMs = performance.now();
+      if (nowMs - lastDetectTimeRef.current < 66) return;
+      if (video.currentTime === lastVideoTimeRef.current) return;
+      lastDetectTimeRef.current = nowMs;
+      lastVideoTimeRef.current = video.currentTime;
+
+      const now_s = nowMs / 1000.0;
 
       // 1. Lighting quality gate (sampling frame luminance)
       let avgLuminance = 128;
@@ -211,7 +250,11 @@ export function useMediaPipePose(onMetric?: (m: VisionMetric) => void) {
               totalLum += 0.299 * imgData[i] + 0.587 * imgData[i + 1] + 0.114 * imgData[i + 2];
             }
             avgLuminance = totalLum / count;
-            setBrightness(Math.round(avgLuminance));
+            const roundedLum = Math.round(avgLuminance);
+            if (Math.abs(roundedLum - lastBrightnessRef.current) >= 3) {
+              lastBrightnessRef.current = roundedLum;
+              setBrightness(roundedLum);
+            }
             // Poor lighting threshold: < 30 (underexposed/dark) or > 245 (overexposed/glare)
             if (avgLuminance < 30 || avgLuminance > 245) {
               isLightingAdequate = false;
@@ -222,8 +265,15 @@ export function useMediaPipePose(onMetric?: (m: VisionMetric) => void) {
         }
       }
 
-      // 2. Face & landmark detection
-      const results = landmarkerRef.current.detectForVideo(video, performance.now());
+      // 2. Face & landmark detection (strictly monotonic timestamp + fault guard)
+      const detectTsMs = Math.max(Math.round(nowMs), lastVideoTimestampMsRef.current + 1);
+      lastVideoTimestampMsRef.current = detectTsMs;
+      let results;
+      try {
+        results = landmarkerRef.current.detectForVideo(video, detectTsMs);
+      } catch {
+        return;
+      }
 
       let detected = false;
       let isReliable = false;
@@ -319,23 +369,26 @@ export function useMediaPipePose(onMetric?: (m: VisionMetric) => void) {
       let currentDevSec = 0.0;
 
       // GATE: Only infer pose angles & calculate deviation when landmarks are RELIABLE
+      const activeNeutral = neutralPoseRef.current;
+      const activeThresholds = thresholdsRef.current;
+      const currentPreset = activePresetRef.current;
       if (isReliable) {
         rawPoseRef.current = { yaw: rawYaw, pitch: rawPitch, roll: rawRoll };
         adjustedYaw = rawYaw;
         adjustedPitch = rawPitch;
         adjustedRoll = rawRoll;
 
-        if (neutralPose) {
-          adjustedYaw -= neutralPose.yaw;
-          adjustedPitch -= neutralPose.pitch;
-          adjustedRoll -= neutralPose.roll;
+        if (activeNeutral) {
+          adjustedYaw -= activeNeutral.yaw;
+          adjustedPitch -= activeNeutral.pitch;
+          adjustedRoll -= activeNeutral.roll;
         }
 
         setCurrentPose({ yaw: adjustedYaw, pitch: adjustedPitch, roll: adjustedRoll });
 
-        const windowDuration = thresholds.windowSeconds;
+        const windowDuration = activeThresholds.windowSeconds;
         isInstantDeviated =
-          Math.abs(adjustedYaw) >= thresholds.yawThreshold || Math.abs(adjustedPitch) >= thresholds.pitchThreshold;
+          Math.abs(adjustedYaw) >= activeThresholds.yawThreshold || Math.abs(adjustedPitch) >= activeThresholds.pitchThreshold;
 
         if (previousSampleTimeRef.current !== null) {
           const dt = now_s - previousSampleTimeRef.current;
@@ -369,12 +422,16 @@ export function useMediaPipePose(onMetric?: (m: VisionMetric) => void) {
         setCurrentPose({ yaw: 0, pitch: 0, roll: 0 });
       }
 
-      setDeviationSeconds(currentDevSec);
-      const isDeviatedTriggered = isReliable && currentDevSec >= thresholds.deviationTriggerSeconds;
+      const roundedDevSec = Math.round(currentDevSec * 10) / 10;
+      if (roundedDevSec !== lastDevSecRef.current) {
+        lastDevSecRef.current = roundedDevSec;
+        setDeviationSeconds(currentDevSec);
+      }
+      const isDeviatedTriggered = isReliable && currentDevSec >= activeThresholds.deviationTriggerSeconds;
       setIsWindowDeviated(isDeviatedTriggered);
 
-      if (onMetric) {
-        onMetric({
+      if (onMetricRef.current) {
+        onMetricRef.current({
           yaw: adjustedYaw,
           pitch: adjustedPitch,
           roll: adjustedRoll,
@@ -385,23 +442,28 @@ export function useMediaPipePose(onMetric?: (m: VisionMetric) => void) {
           tracking_status: status,
           status_message: message,
           deviation_seconds: currentDevSec,
-          preset: activePreset,
-          thresholds: { yaw: thresholds.yawThreshold, pitch: thresholds.pitchThreshold },
+          preset: currentPreset,
+          thresholds: { yaw: activeThresholds.yawThreshold, pitch: activeThresholds.pitchThreshold },
         });
       }
     },
-    [neutralPose, onMetric, thresholds, activePreset]
+    []
   );
 
   const startTracking = useCallback(
     (videoEl: HTMLVideoElement) => {
+      if (animFrameIdRef.current) {
+        cancelAnimationFrame(animFrameIdRef.current);
+        animFrameIdRef.current = null;
+      }
+      lastVideoTimeRef.current = -1;
       videoElementRef.current = videoEl;
 
       const loop = () => {
-        if (videoElementRef.current) {
-          processVideoFrame(videoElementRef.current);
-        }
+        const currentVideo = videoElementRef.current;
+        if (!currentVideo) return;
         animFrameIdRef.current = requestAnimationFrame(loop);
+        processVideoFrame(currentVideo);
       };
 
       animFrameIdRef.current = requestAnimationFrame(loop);
@@ -410,6 +472,7 @@ export function useMediaPipePose(onMetric?: (m: VisionMetric) => void) {
   );
 
   const stopTracking = useCallback(() => {
+    videoElementRef.current = null;
     if (animFrameIdRef.current) {
       cancelAnimationFrame(animFrameIdRef.current);
       animFrameIdRef.current = null;

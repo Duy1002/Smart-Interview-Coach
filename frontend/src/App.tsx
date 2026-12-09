@@ -366,6 +366,7 @@ export function App() {
                 neutralCalibrated={neutralPose !== null}
                 audioLevel={audioLevel}
                 faceDetected={faceDetected}
+                currentPose={currentPose}
                 startVideoTracking={startTracking}
                 stopVideoTracking={stopTracking}
                 scenarioState={scenarioState}
