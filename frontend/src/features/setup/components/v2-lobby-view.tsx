@@ -277,7 +277,7 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
   const maxPitchVis = 35;
   const safeWidthPct = Math.min(92, Math.round((yawLimit / maxYawVis) * 100));
   const safeHeightPct = Math.min(92, Math.round((pitchLimit / maxPitchVis) * 100));
-  const dotX = Math.max(8, Math.min(92, 50 + (-currentPose.yaw / maxYawVis) * 50));
+  const dotX = Math.max(8, Math.min(92, 50 + (currentPose.yaw / maxYawVis) * 50));
   const dotY = Math.max(10, Math.min(90, 50 + (currentPose.pitch / maxPitchVis) * 50));
 
   return (
