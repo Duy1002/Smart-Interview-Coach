@@ -1,6 +1,12 @@
 import { useRef, useState, useCallback, useEffect } from 'react';
 import { FilesetResolver, FaceLandmarker } from '@mediapipe/tasks-vision';
 
+// Use the bundled model first; keep the original hosted model as a backup.
+const FACE_LANDMARKER_MODELS = [
+  '/models/face_landmarker.task',
+  'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
+] as const;
+
 export interface VisionMetric {
   yaw: number;
   pitch: number;
@@ -108,47 +114,35 @@ export function useMediaPipePose(onMetric?: (m: VisionMetric) => void) {
         );
         if (!active) return;
 
-        const landmarker = await FaceLandmarker.createFromOptions(vision, {
-          baseOptions: {
-            modelAssetPath:
-              'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
-            delegate: 'GPU',
-          },
-          outputFaceBlendshapes: false,
-          outputFacialTransformationMatrixes: true,
-          runningMode: 'VIDEO',
-          numFaces: 1,
-        });
-
-        if (!active) return;
-        landmarkerRef.current = landmarker;
-        setIsReady(true);
-        setLoadError(null);
-      } catch (err) {
-        console.warn('Failed to load FaceLandmarker GPU delegate, retrying with CPU...', err);
-        try {
-          const vision = await FilesetResolver.forVisionTasks(
-            'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm'
-          );
-          const landmarker = await FaceLandmarker.createFromOptions(vision, {
-            baseOptions: {
-              modelAssetPath:
-                'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
-              delegate: 'CPU',
-            },
-            outputFaceBlendshapes: false,
-            outputFacialTransformationMatrixes: true,
-            runningMode: 'VIDEO',
-            numFaces: 1,
-          });
-          if (!active) return;
-          landmarkerRef.current = landmarker;
-          setIsReady(true);
-          setLoadError(null);
-        } catch (e) {
-          console.error('Failed to initialize FaceLandmarker completely:', e);
-          setLoadError('Không tải được mô hình phân tích khuôn mặt. Phiên vẫn có thể chạy, nhưng chỉ số hướng mặt sẽ không khả dụng.');
+        for (const modelAssetPath of FACE_LANDMARKER_MODELS) {
+          for (const delegate of ['GPU', 'CPU'] as const) {
+            try {
+              const landmarker = await FaceLandmarker.createFromOptions(vision, {
+                baseOptions: { modelAssetPath, delegate },
+                outputFaceBlendshapes: false,
+                outputFacialTransformationMatrixes: true,
+                runningMode: 'VIDEO',
+                numFaces: 1,
+              });
+              if (!active) {
+                landmarker.close();
+                return;
+              }
+              landmarkerRef.current = landmarker;
+              console.info('FaceLandmarker ready', { model: modelAssetPath, delegate });
+              setIsReady(true);
+              setLoadError(null);
+              return;
+            } catch (err) {
+              console.warn(`FaceLandmarker failed with ${modelAssetPath} on ${delegate}`, err);
+            }
+          }
         }
+        console.error('Failed to initialize FaceLandmarker with both local and hosted models.');
+        setLoadError('Không tải được mô hình phân tích khuôn mặt. Phiên vẫn có thể chạy, nhưng chỉ số hướng mặt sẽ không khả dụng.');
+      } catch (err) {
+        console.error('Failed to load MediaPipe Vision runtime:', err);
+        setLoadError('Không tải được mô hình phân tích khuôn mặt. Phiên vẫn có thể chạy, nhưng chỉ số hướng mặt sẽ không khả dụng.');
       }
     }
 
