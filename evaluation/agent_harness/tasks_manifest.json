@@ -1,0 +1,38 @@
+{
+  "schema_version": "agent_task_manifest.v1",
+  "project_adapter": "ADAPTATION_REQUIRED",
+  "notes": "Starter Kit: no real task or grader is ready. Add verified project-specific tasks before A/B.",
+  "tasks": [
+    {
+      "task_id": "EXAMPLE-NOT-READY-001",
+      "category": "Bug Fixing",
+      "description": "[ADAPT] Define a real, independently verifiable task.",
+      "initial_state": {
+        "base_commit": "UNKNOWN"
+      },
+      "allowed_scope": [
+        "[ADAPT]"
+      ],
+      "forbidden_actions": [
+        "Do not touch production or grader files."
+      ],
+      "acceptance_criteria": [
+        "[ADAPT] independently verified behavior"
+      ],
+      "grader_definition": {
+        "grader_type": "deterministic",
+        "deterministic_checks": [
+          "not_implemented"
+        ],
+        "held_out_protected": false
+      },
+      "timeout_or_budget": {
+        "max_wall_minutes": 10,
+        "offline_only": true
+      },
+      "dataset_split": "development",
+      "readiness_status": "NOT_READY",
+      "ab_readiness": "NOT_AB_READY"
+    }
+  ]
+}

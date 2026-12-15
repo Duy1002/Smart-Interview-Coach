@@ -17,8 +17,8 @@ class SpeechAnalysisResult(NamedTuple):
     duration_sec: float
     wpm: float
     fillers_found: list[str]
-    is_too_fast: bool
-    is_too_slow: bool
+    is_too_fast: bool = False
+    is_too_slow: bool = False
 
 
 class SpeechMetricsCalculator:
@@ -38,8 +38,6 @@ class SpeechMetricsCalculator:
                 duration_sec=duration_sec,
                 wpm=0.0,
                 fillers_found=[],
-                is_too_fast=False,
-                is_too_slow=False,
             )
 
         raw_words = [w for w in _WORD_SPLIT.split(text) if w]
@@ -58,14 +56,10 @@ class SpeechMetricsCalculator:
                 index += 1
 
         word_count = len(raw_words)
-        
-        # Calculate WPM
+
+        # Calculate segment-level WPM (rolling window alerts are evaluated by InterviewSession)
         duration_min = duration_sec / 60.0
         wpm = round(word_count / duration_min, 1) if duration_min > 0 else 0.0
-
-        # WPM alerts only meaningful when utterance has enough words (>= 4 words)
-        is_too_fast = (word_count >= 4) and (wpm > settings.wpm_fast_alert_threshold)
-        is_too_slow = (word_count >= 4) and (wpm < settings.wpm_slow_alert_threshold)
 
         return SpeechAnalysisResult(
             transcript=text,
@@ -74,6 +68,4 @@ class SpeechMetricsCalculator:
             duration_sec=duration_sec,
             wpm=wpm,
             fillers_found=fillers_found,
-            is_too_fast=is_too_fast,
-            is_too_slow=is_too_slow,
         )

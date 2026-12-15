@@ -25,7 +25,7 @@ class InterviewSession:
         self.transcripts: list[dict[str, Any]] = []
         self.detected_fillers: list[dict[str, Any]] = []
         self.recent_speech = deque()
-        self.timed_segments = {}
+        self.timed_segments: dict[str, tuple[list[tuple[str, float]], list[tuple[float, float]]]] = {}
 
         # Vision tracking
         self.total_vision_frames: int = 0
@@ -150,8 +150,13 @@ class InterviewSession:
             if spans and max(end for _, end in spans) <= raw_cutoff:
                 del self.timed_segments[segment_id]
                 continue
-            words += sum(cutoff < stamp <= now for _, stamp in timed)
-            duration += sum(max(0, min(end, now) - max(start, cutoff)) for start, end in spans)
+            if timed:
+                words += sum(cutoff < stamp <= now for _, stamp in timed)
+                duration += sum(max(0.0, min(end, now) - max(start, cutoff)) for start, end in spans)
+            else:
+                for start, end in spans:
+                    overlap = max(0.0, min(end, now) - max(start, cutoff))
+                    duration += overlap
         # Avoid unstable tiny denominator (<1.2s) on the very first syllable of a live turn
         effective_denom = max(window_duration, duration, 1.2) if (is_live_query and words > 0) else window_duration
         return {
@@ -176,10 +181,27 @@ class InterviewSession:
         """Record an analyzed speech utterance with synchronized N16 timestamps and return any real-time alert."""
         t = round(self.elapsed_sec if processed_at_sec is None else processed_at_sec, 2)
         spans = speech_spans if speech_spans is not None else [(max(0.0, t - analysis.duration_sec), t)]
-        span_duration = sum(end - start for start, end in spans)
-        if span_duration > 0 and timed_segment_id is None:
-            for start, end in spans:
-                self.recent_speech.append((start, end, analysis.word_count * (end - start) / span_duration))
+        segment_id = timed_segment_id or f"seg_{len(self.transcripts) + 1}"
+        if segment_id not in self.timed_segments:
+            span_duration = sum(end - start for start, end in spans)
+            synthetic_timed: list[tuple[str, float]] = []
+            if span_duration > 0 and analysis.word_count > 0:
+                words_list = analysis.words or ["w"] * analysis.word_count
+                total = len(words_list)
+                # Distribute synthetic word timestamps uniformly across voiced spans when token timestamps are absent.
+                idx = 0
+                for start, end in spans:
+                    seg_len = end - start
+                    seg_words = round(total * (seg_len / span_duration))
+                    if start == spans[-1][0] and end == spans[-1][1]:
+                        seg_words = total - idx
+                    for k in range(max(0, seg_words)):
+                        if idx >= total:
+                            break
+                        stamp = start + seg_len * ((k + 1) / (seg_words + 1))
+                        synthetic_timed.append((words_list[idx], stamp))
+                        idx += 1
+            self.replace_timed_segment(segment_id, synthetic_timed, spans)
 
         # N16: Separate true speech occurrence time from STT processing completion time
         if spans:
@@ -265,8 +287,8 @@ class InterviewSession:
                 "occurred_at_sec": speech_start_sec,
                 "dispatched_at_sec": t,
                 "type": "wpm_fast",
-                "label": f"Nói nhanh ({analysis.wpm} WPM)",
-                "detail": f"{analysis.wpm} WPM (ngưỡng chuẩn {settings.target_wpm_min:.0f}–{settings.target_wpm_max:.0f})",
+                "label": f"Nói nhanh ({rolling_wpm} WPM)",
+                "detail": f"{rolling_wpm} WPM (ngưỡng chuẩn {settings.target_wpm_min:.0f}–{settings.target_wpm_max:.0f})",
                 "related_segment_id": segment_id,
                 "start_time": seg_start,
                 "end_time": seg_end,
@@ -275,7 +297,7 @@ class InterviewSession:
             alert_to_send = self.alert_engine.evaluate_alert(
                 category="speech",
                 code="WPM_TOO_FAST",
-                message=f"Bạn đang nói hơi nhanh ({analysis.wpm} WPM). Hãy hít thở sâu và điều chỉnh lại nhịp nói nhé!",
+                message=f"Bạn đang nói hơi nhanh ({rolling_wpm} WPM). Hãy hít thở sâu và điều chỉnh lại nhịp nói nhé!",
                 session_elapsed_sec=t,
                 start_time=seg_start,
                 end_time=seg_end,
@@ -288,8 +310,8 @@ class InterviewSession:
                 "occurred_at_sec": speech_start_sec,
                 "dispatched_at_sec": t,
                 "type": "wpm_slow",
-                "label": f"Nói chậm ({analysis.wpm} WPM)",
-                "detail": f"{analysis.wpm} WPM (ngưỡng chuẩn {settings.target_wpm_min:.0f}–{settings.target_wpm_max:.0f})",
+                "label": f"Nói chậm ({rolling_wpm} WPM)",
+                "detail": f"{rolling_wpm} WPM (ngưỡng chuẩn {settings.target_wpm_min:.0f}–{settings.target_wpm_max:.0f})",
                 "related_segment_id": segment_id,
                 "start_time": seg_start,
                 "end_time": seg_end,
@@ -298,7 +320,7 @@ class InterviewSession:
             alert_to_send = self.alert_engine.evaluate_alert(
                 category="speech",
                 code="WPM_TOO_SLOW",
-                message=f"Tốc độ nói hiện tại đang hơi chậm ({analysis.wpm} WPM). Hãy duy trì sự tự tin và dứt khoát hơn!",
+                message=f"Tốc độ nói hiện tại đang hơi chậm ({rolling_wpm} WPM). Hãy duy trì sự tự tin và dứt khoát hơn!",
                 session_elapsed_sec=t,
                 start_time=seg_start,
                 end_time=seg_end,
@@ -502,7 +524,7 @@ class InterviewSession:
         )
 
         # Calculate Gaze / Facing ratio by actual measured seconds (None when no measurable intervals exist - N18)
-        has_vision = self.gaze_measured_sec > 0
+        has_vision = self.gaze_measured_sec > 0 and self.total_vision_frames >= 2
         has_speech = self.total_words_count > 0 or len(self.transcripts) > 0
         if has_vision:
             contact_ratio: float | None = max(
@@ -539,7 +561,9 @@ class InterviewSession:
                 )
         elif avg_wpm is not None:
             # WPM pacing evaluation
-            if avg_wpm < settings.target_wpm_min:
+            if avg_wpm is None:
+                recommendations.append("Chưa đo được tốc độ nói trung bình.")
+            elif avg_wpm < settings.target_wpm_min:
                 recommendations.append(f"Tốc độ nói trung bình hơi chậm ({avg_wpm:.0f} WPM so với mức chuẩn {settings.target_wpm_min:.0f}-{settings.target_wpm_max:.0f} WPM). Hãy luyện tập diễn đạt dứt khoát và lưu loát hơn.")
             elif avg_wpm > settings.target_wpm_max:
                 recommendations.append(f"Tốc độ nói hơi nhanh ({avg_wpm:.0f} WPM so với mức chuẩn {settings.target_wpm_min:.0f}-{settings.target_wpm_max:.0f} WPM). Hãy ngắt nghỉ hợp lý để người nghe dễ theo dõi ý tưởng.")

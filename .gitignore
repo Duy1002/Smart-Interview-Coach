@@ -227,13 +227,8 @@ node_modules/
 
 tailieu/
 
-docs/
-
-# Markdown documentation files
-*.md
-DESIGN.md
-
-
-# Repomix & temporary pack artifacts
-repomix-output*
+docs/lectures
+docs/evidence
+docs/tasks/
+data.mp3
 book/

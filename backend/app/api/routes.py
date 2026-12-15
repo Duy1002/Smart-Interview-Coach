@@ -6,10 +6,9 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response, StreamingResponse
 from app.config import settings
 from app.core.questions import (
-    get_all_questions,
+    DEFAULT_SCENARIO_ID,
     get_all_scenarios,
     get_scenario_by_id,
-    get_questions_by_scenario,
 )
 from app.services.stt_client import STTClient
 
@@ -57,13 +56,11 @@ def get_scenario(scenario_id: str):
 @router.get("/api/questions")
 def list_questions(scenario: Optional[str] = Query(None, description="Scenario ID (e.g. ai_intern, general_hr)")):
     """Return questions for a specific scenario or default scenario."""
-    if scenario:
-        questions = get_questions_by_scenario(scenario)
-    else:
-        questions = get_all_questions()
+    resolved_id = scenario if (scenario and get_scenario_by_id(scenario)) else DEFAULT_SCENARIO_ID
+    resolved_scenario = get_scenario_by_id(resolved_id)
     return {
-        "scenario": scenario or "ai_intern",
-        "questions": questions
+        "scenario": resolved_id,
+        "questions": resolved_scenario.questions if resolved_scenario else [],
     }
 
 

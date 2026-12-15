@@ -27,7 +27,9 @@ class RollingWpmTests(unittest.TestCase):
     def test_seven_second_window_recovers_after_pause(self):
         with patch('app.services.session_manager.settings.wpm_window_sec', 7):
             session = InterviewSession('short-window', 'A')
-            session.recent_speech.append((10, 17, 14))
+            # 14 tokens spaced by 0.5s in (10, 17] -> 2 tokens expire per second after t=17
+            tokens = [('w', 10.5 + 0.5 * i) for i in range(14)]
+            session.replace_timed_segment('seg1', tokens, [(10, 17)])
             self.assertEqual(session.current_wpm(17)['wpm'], 120)
             self.assertEqual(session.current_wpm(18)['wpm'], 102.9)
             self.assertIsNone(session.current_wpm(24)['wpm'])
@@ -43,7 +45,11 @@ class RollingWpmTests(unittest.TestCase):
     def test_boundary_counts_only_overlapping_voiced_time(self):
         with patch('app.services.session_manager.time.time', return_value=1000):
             session = InterviewSession('boundary', 'A')
-            session.recent_speech.extend([(0, 10, 20), (15, 20, 20)])
+            # 20 tokens in (0, 10] (2 tokens/sec -> 10 tokens in (5, 10]) and 20 tokens in (15, 20]
+            seg1_tokens = [('w', 0.5 + 0.5 * i) for i in range(20)]
+            seg2_tokens = [('w', 15.25 + 0.25 * i) for i in range(20)]
+            session.replace_timed_segment('seg1', seg1_tokens, [(0, 10)])
+            session.replace_timed_segment('seg2', seg2_tokens, [(15, 20)])
             metric = session.current_wpm(25)
             self.assertEqual(metric['word_count'], 30)
             self.assertEqual(metric['speaking_duration_sec'], 10)
@@ -52,7 +58,8 @@ class RollingWpmTests(unittest.TestCase):
     def test_pauses_reduce_rate_as_window_advances(self):
         with patch('app.services.session_manager.time.time', return_value=1000):
             session = InterviewSession('pause', 'A')
-            session.recent_speech.append((0, 10, 20))
+            tokens = [('w', 0.5 + 0.5 * i) for i in range(20)]
+            session.replace_timed_segment('seg1', tokens, [(0, 10)])
             self.assertEqual([session.current_wpm(t)['wpm'] for t in (10, 15, 20, 21, 22, 25, 29)],
                              [120, 80, 60, 54, 48, 30, 6])
             self.assertIsNone(session.current_wpm(30)['wpm'])

@@ -205,7 +205,6 @@ class AlertEngine:
             )
             return None
 
-
         # Pass all checks -> Fire alert
         self.last_alert_time_by_category[category] = now
         self.alert_history.append(now)
@@ -233,18 +232,6 @@ class AlertEngine:
             session_elapsed_sec,
             actual_start,
             actual_end,
-            len(self.alert_history),
-            settings.max_alerts_per_period,
-            alert.sound,
-            message,
-        )
-        return alert_dict
-
-        logger.info(
-            "Alert DISPATCHED [%s:%s] at elapsed=%.2fs | Active count in 5m: %d/%d | Sound: %s | Message: '%s'",
-            category,
-            code,
-            session_elapsed_sec,
             len(self.alert_history),
             settings.max_alerts_per_period,
             alert.sound,

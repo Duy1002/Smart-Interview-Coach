@@ -32,7 +32,10 @@ metrics_calculator = SpeechMetricsCalculator()
 async def interview_websocket_endpoint(websocket: WebSocket):
     await websocket.accept()
     session: InterviewSession | None = None
+    sample_rate = settings.audio_sample_rate
+    bytes_per_sec = sample_rate * 2
     vad_accumulator = UtteranceAccumulator(
+        sample_rate=sample_rate,
         min_speech_duration_sec=settings.silero_min_speech_sec,
         silence_duration_sec=settings.vad_silence_duration_sec,
         speech_start_chunks=settings.vad_speech_start_chunks,
@@ -40,7 +43,9 @@ async def interview_websocket_endpoint(websocket: WebSocket):
     session_id = str(uuid.uuid4())[:8]
     pending_audio: dict | None = None
     voiced_spans: list[tuple[float, float]] = []
-    audio_end = 0.0
+    samples_received = 0
+    audio_offset_sec = None
+    reported_audio_drift_sec = 0.0
     send_lock = asyncio.Lock()
     ticker = None
     decoder = None
@@ -127,7 +132,7 @@ async def interview_websocket_endpoint(websocket: WebSocket):
         revision += 1
         decoder.submit({"id": segment_id, "revision": revision, "final": final,
                         "wav": wav, "duration": duration, "end": segment_end,
-                        "offset": segment_end - pcm_length / 32000,
+                        "offset": segment_end - pcm_length / bytes_per_sec,
                         "owned_start": ownership_start, "continuation_from": continuation_from,
                         "spans": list(voiced_spans),
                         "question_index": session.current_question_index if session else 0})
@@ -135,7 +140,7 @@ async def interview_websocket_endpoint(websocket: WebSocket):
 
     try:
         try:
-            silero = SileroVad(16000)
+            silero = SileroVad(sample_rate)
         except Exception:
             logger.exception("Silero VAD failed to load")
             await send_event("error", {"code": "VAD_UNAVAILABLE", "message": "Speech detector unavailable. Please restart the backend."})
@@ -161,17 +166,24 @@ async def interview_websocket_endpoint(websocket: WebSocket):
                     await send_event("error", {"code": "AUDIO_SESSION_MISMATCH", "message": "Audio metadata does not match an active session."})
                     continue
                 audio_info = metadata.get("data") or {}
-                if audio_info.get("encoding") != "pcm_s16le" or audio_info.get("sample_rate_hz") != 16000 or audio_info.get("channels") != 1 or audio_info.get("byte_length") != len(pcm_data):
+                if audio_info.get("encoding") != "pcm_s16le" or audio_info.get("sample_rate_hz") != sample_rate or audio_info.get("channels") != 1 or audio_info.get("byte_length") != len(pcm_data):
                     logger.warning("INVALID_AUDIO_METADATA for session %s: %s (actual bytes=%d)", session_id, audio_info, len(pcm_data))
                     await send_event("error", {"code": "INVALID_AUDIO_METADATA", "message": "Audio metadata does not match the PCM16 payload."})
                     continue
-                chunk_duration = len(pcm_data) / 32000
-                # Client timestamp uses client clock offset from start_session to eliminate client-server clock skew.
-                base_client_sec = client_start_sec if client_start_sec is not None else session.start_time
-                client_elapsed = max(0.0, metadata["timestamp_ms"] / 1000.0 - base_client_sec)
-                end = max(audio_end, min(session.elapsed_sec, client_elapsed))
-                start = max(audio_end, end - chunk_duration)
-                audio_end = end
+                if len(pcm_data) % 2:
+                    await send_event("error", {"code": "INVALID_AUDIO_METADATA", "message": "PCM16 requires complete samples."})
+                    continue
+                chunk_duration = len(pcm_data) / bytes_per_sec
+                received_sec = session.elapsed_sec
+                if audio_offset_sec is None:
+                    audio_offset_sec = max(0.0, received_sec - chunk_duration)
+                start = audio_offset_sec + samples_received / sample_rate
+                samples_received += len(pcm_data) // 2
+                end = audio_offset_sec + samples_received / sample_rate
+                drift_sec = received_sec - end
+                if drift_sec - reported_audio_drift_sec > settings.audio_gap_threshold_sec:
+                    session.record_system_issue("AUDIO_GAP", "Audio delivery gap detected; missing audio is not synthesized.")
+                    reported_audio_drift_sec = drift_sec
                 voiced = silero.probability(pcm_data) >= settings.silero_threshold
                 if voiced:
                     voiced_spans.append((start, end))
@@ -184,7 +196,7 @@ async def interview_websocket_endpoint(websocket: WebSocket):
                     # WAV may trim trailing silence: offset must use original buffer length.
                     enqueue(wav_bytes, duration_sec, True, before_length + len(pcm_data))
                     voiced_spans.clear()
-                    continuation_from = segment_id if (before_length + len(pcm_data)) / 32000 >= vad_accumulator.max_segment_sec else None
+                    continuation_from = segment_id if (before_length + len(pcm_data)) / bytes_per_sec >= vad_accumulator.max_segment_sec else None
                     ownership_start = end
                     segment_id = str(uuid.uuid4())
                     revision = 0
@@ -192,12 +204,12 @@ async def interview_websocket_endpoint(websocket: WebSocket):
                 elif not voiced and not vad_accumulator.is_speaking:
                     voiced_spans.clear()
                 elif voiced and vad_accumulator.is_speaking and end - last_partial_at >= 1.5:
-                    voiced_dur = vad_accumulator.voiced_samples / 16000
+                    voiced_dur = vad_accumulator.voiced_samples / sample_rate
                     if voiced_dur >= settings.silero_min_speech_sec:
                         start_b = vad_accumulator.first_voice_offset or 0
-                        span_dur = max(voiced_dur, (vad_accumulator.last_voice_end - start_b) / 32000)
+                        span_dur = max(voiced_dur, (vad_accumulator.last_voice_end - start_b) / bytes_per_sec)
                         pcm = bytes(vad_accumulator.buffer)
-                        enqueue(pcm16_to_wav(pcm, 16000), span_dur, False, len(pcm))
+                        enqueue(pcm16_to_wav(pcm, sample_rate), span_dur, False, len(pcm))
                         last_partial_at = end
 
             # Handle Text: JSON control & vision events
@@ -284,7 +296,6 @@ async def interview_websocket_endpoint(websocket: WebSocket):
                         raw_idx = data.get("question_index", payload.get("question_index"))
                         if isinstance(raw_idx, int) and not isinstance(raw_idx, bool) and raw_idx >= 0:
                             session.set_question_index(raw_idx)
-
                 elif msg_type == "audio_chunk":
                     if pending_audio is not None:
                         logger.warning("AUDIO_PAYLOAD_MISSING for session %s", session_id)
