@@ -1,0 +1,86 @@
+services:
+  # -------------------------------------------------------------
+  # 1. MODEL SERVICE: Gipformer STT (sherpa-onnx Vietnamese)
+  # -------------------------------------------------------------
+  model-service:
+    build:
+      context: ./model-service
+      dockerfile: Dockerfile
+    container_name: smart_interview_model_service
+    # Backend accesses STT on the Docker network; avoid host port conflicts.
+    expose:
+      - "8091"
+    environment:
+      - STT_VERSION=1.5
+      - STT_QUANTIZE=fp32
+      - STT_PROVIDER=cpu
+      - STT_THREADS=4
+    volumes:
+      - huggingface_cache:/root/.cache/huggingface
+    restart: unless-stopped
+    networks:
+      - interview_network
+
+  # -------------------------------------------------------------
+  # 2. BACKEND ORCHESTRATOR: FastAPI, WebSocket, VAD, Metrics
+  # -------------------------------------------------------------
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: smart_interview_backend
+    ports:
+      - "8008:8000"
+    environment:
+      - STT_BASE_URL=http://model-service:8091
+      - STT_MODEL=gipformer-1.5
+      - WPM_WINDOW_SEC=${WPM_WINDOW_SEC:-5}
+      - AUDIO_GAP_THRESHOLD_SEC=${AUDIO_GAP_THRESHOLD_SEC:-1.0}
+      - VISION_MAX_GAP_SEC=${VISION_MAX_GAP_SEC:-1.0}
+      - SILERO_THRESHOLD=${SILERO_THRESHOLD:-0.58}
+      - SILERO_MIN_SPEECH_SEC=${SILERO_MIN_SPEECH_SEC:-0.45}
+      - TARGET_WPM_MIN=110.0
+      - TARGET_WPM_MAX=175.0
+      - WPM_FAST_THRESHOLD=${WPM_FAST_THRESHOLD:-195.0}
+      - COOLDOWN_SECONDS=15.0
+      - MAX_ALERTS_PER_PERIOD=3
+      - LLM_API_BASE_URL=${LLM_API_BASE_URL:-https://api.xah.io/v1}
+      - LLM_MODEL=${LLM_MODEL:-deepseek-v4.1-flash}
+      - LLM_API_KEYS=${LLM_API_KEYS:-}
+      - LLM_BACKUP_API_BASE_URL=${LLM_BACKUP_API_BASE_URL:-}
+      - LLM_BACKUP_MODEL=${LLM_BACKUP_MODEL:-}
+      - LLM_BACKUP_API_KEYS=${LLM_BACKUP_API_KEYS:-}
+      - LLM_MAX_TOKENS=${LLM_MAX_TOKENS:-2048}
+      - LLM_TIMEOUT_SEC=${LLM_TIMEOUT_SEC:-8}
+    depends_on:
+      - model-service
+    volumes:
+      - huggingface_cache:/root/.cache/huggingface
+    restart: unless-stopped
+    networks:
+      - interview_network
+
+  # -------------------------------------------------------------
+  # 3. FRONTEND: React, MediaPipe, Audio Stream, Dashboard
+  # -------------------------------------------------------------
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: smart_interview_frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
+    restart: unless-stopped
+    networks:
+      - interview_network
+
+networks:
+  interview_network:
+    driver: bridge
+
+volumes:
+  huggingface_cache:
+    driver: local
+

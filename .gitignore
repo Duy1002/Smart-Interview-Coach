@@ -218,3 +218,17 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Agents / IDE configs
+.agents/
+
+# Node.js dependencies (install with npm ci from package-lock.json)
+node_modules/
+
+tailieu/
+
+docs/lectures
+docs/evidence
+docs/tasks/
+data.mp3
+book/
