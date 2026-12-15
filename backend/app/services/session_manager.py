@@ -250,6 +250,9 @@ class InterviewSession:
 
         # Evaluate real-time speech alerts
         alert_to_send = None
+        seg_start = speech_start_sec
+        seg_end = speech_end_sec
+        seg_duration = round(utterance_span, 2)
 
         analysis = analysis._replace(
             wpm=rolling_wpm,
@@ -265,12 +268,18 @@ class InterviewSession:
                 "label": f"Nói nhanh ({analysis.wpm} WPM)",
                 "detail": f"{analysis.wpm} WPM (ngưỡng chuẩn {settings.target_wpm_min:.0f}–{settings.target_wpm_max:.0f})",
                 "related_segment_id": segment_id,
+                "start_time": seg_start,
+                "end_time": seg_end,
+                "duration": seg_duration,
             })
             alert_to_send = self.alert_engine.evaluate_alert(
                 category="speech",
                 code="WPM_TOO_FAST",
                 message=f"Bạn đang nói hơi nhanh ({analysis.wpm} WPM). Hãy hít thở sâu và điều chỉnh lại nhịp nói nhé!",
                 session_elapsed_sec=t,
+                start_time=seg_start,
+                end_time=seg_end,
+                duration=seg_duration,
             )
 
         elif analysis.is_too_slow:
@@ -282,12 +291,18 @@ class InterviewSession:
                 "label": f"Nói chậm ({analysis.wpm} WPM)",
                 "detail": f"{analysis.wpm} WPM (ngưỡng chuẩn {settings.target_wpm_min:.0f}–{settings.target_wpm_max:.0f})",
                 "related_segment_id": segment_id,
+                "start_time": seg_start,
+                "end_time": seg_end,
+                "duration": seg_duration,
             })
             alert_to_send = self.alert_engine.evaluate_alert(
                 category="speech",
                 code="WPM_TOO_SLOW",
                 message=f"Tốc độ nói hiện tại đang hơi chậm ({analysis.wpm} WPM). Hãy duy trì sự tự tin và dứt khoát hơn!",
                 session_elapsed_sec=t,
+                start_time=seg_start,
+                end_time=seg_end,
+                duration=seg_duration,
             )
 
         # Check filler density (e.g. 3 or more fillers in the segment)
@@ -297,6 +312,9 @@ class InterviewSession:
                 code="FILLER_BURST",
                 message="Bạn đang dùng một vài từ đệm liên tiếp. Hãy tạm dừng một giây để suy nghĩ thay vì đệm từ nhé!",
                 session_elapsed_sec=t,
+                start_time=seg_start,
+                end_time=seg_end,
+                duration=seg_duration,
             )
 
         if alert_to_send:
@@ -440,6 +458,9 @@ class InterviewSession:
             and accumulated >= settings.deviation_trigger_sec
         ):
             self.deviation_alert_armed = False
+            dev_duration = round(accumulated, 2)
+            dev_start = max(0.0, round(t - dev_duration, 2))
+            dev_end = round(t, 2)
             self.timeline_events.append({
                 "time": t,
                 "occurred_at_sec": t,
@@ -447,12 +468,18 @@ class InterviewSession:
                 "type": "vision_deviation",
                 "label": "Hướng mặt lệch kéo dài",
                 "detail": f"Yaw: {yaw:+.1f}°, Pitch: {pitch:+.1f}°, Lệch: {accumulated:.1f}s/{settings.deviation_window_sec:.0f}s",
+                "start_time": dev_start,
+                "end_time": dev_end,
+                "duration": dev_duration,
             })
             alert = self.alert_engine.evaluate_alert(
                 category="vision",
                 code="HEAD_DEVIATED",
                 message="Hãy hướng mặt về phía camera để duy trì tương tác tốt với người phỏng vấn nhé!",
                 session_elapsed_sec=t,
+                start_time=dev_start,
+                end_time=dev_end,
+                duration=dev_duration,
             )
             if alert:
                 alert.update(occurred_at_sec=t, dispatched_at_sec=t)
@@ -552,6 +579,13 @@ class InterviewSession:
                 "type": "alert_suppressed",
                 "label": f"Cảnh báo bị chặn ({supp['code']})",
                 "detail": f"Lý do: {supp['reason']} - {supp['detail']}",
+                "start_time": supp.get("start_time", supp["timestamp"]),
+                "end_time": supp.get("end_time", supp["timestamp"]),
+                "duration": supp.get("duration", 0.0),
+                "visible": False,
+                "status": "suppressed",
+                "reason": supp["reason"],
+                "alert_code": supp["code"],
             }
             for supp in self.alert_engine.suppressed_alerts
         ]
@@ -563,11 +597,13 @@ class InterviewSession:
         alerts_summary = {
             "total_dispatched": self.alert_engine.total_alerts_dispatched,
             "total_suppressed": len(self.alert_engine.suppressed_alerts),
+            "total_detected": len(self.alert_engine.all_alert_events),
             "cooldown_seconds": settings.cooldown_seconds,
             "max_alerts_per_period": settings.max_alerts_per_period,
             "alert_sound_enabled": settings.alert_sound_enabled,
             "dispatched": self.alert_engine.dispatched_alerts,
             "suppressed": self.alert_engine.suppressed_alerts,
+            "all_events": self.alert_engine.all_alert_events,
         }
 
         # Sort transcripts by true speech occurrence time (N16)
