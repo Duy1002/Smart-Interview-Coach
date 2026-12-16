@@ -658,15 +658,15 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
 
   // Ambient Peripheral Cues (Calm Technology: responds immediately to live pacing/gaze deviations in Mode B, completely off in Mode A)
   if (alertsEnabled && (activeAlert?.category === 'vision' || isEyeDeviated)) {
-    // Soft Rose Glow for head pose deviation
-    ambientBorderColor = '#f43f5e';
-    ambientBoxShadow = '0 0 28px rgba(244, 63, 94, 0.35)';
-    ambientInnerGlow = 'inset 0 0 36px rgba(244, 63, 94, 0.18)';
+    // High-visibility Red Glow for head pose deviation
+    ambientBorderColor = '#ef4444';
+    ambientBoxShadow = '0 0 38px rgba(239, 68, 68, 0.72)';
+    ambientInnerGlow = 'inset 0 0 48px rgba(239, 68, 68, 0.34)';
   } else if (alertsEnabled && (activeAlert?.category === 'speech' || isSpeakingFast || isSpeakingSlow)) {
-    // Soft Amber Glow for fast/slow speech pace or filler burst
+    // High-visibility Amber Glow for fast/slow speech pace or filler burst
     ambientBorderColor = '#f59e0b';
-    ambientBoxShadow = '0 0 28px rgba(245, 158, 11, 0.35)';
-    ambientInnerGlow = 'inset 0 0 36px rgba(245, 158, 11, 0.18)';
+    ambientBoxShadow = '0 0 36px rgba(245, 158, 11, 0.65)';
+    ambientInnerGlow = 'inset 0 0 42px rgba(245, 158, 11, 0.28)';
   }
 
   const currentTurnTranscripts = transcripts.slice(questionStartTranscriptCount);
@@ -1045,7 +1045,7 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
               borderColor: ambientBorderColor,
               boxShadow: ambientBoxShadow,
             }}
-            className="relative w-full max-w-[720px] aspect-video max-h-[52vh] rounded-xl overflow-hidden bg-black border-2 transition-all duration-500 group"
+            className="relative w-full max-w-[720px] aspect-video max-h-[52vh] rounded-xl overflow-hidden bg-black border-[3px] transition-all duration-500 group"
           >
             {/* Lớp phủ ánh sáng viền nội vi (Chỉ bật ở Mode B khi có activeAlert) */}
             <div
@@ -1125,13 +1125,13 @@ export const V2StudioRoom: React.FC<V2StudioRoomProps> = (props) => {
                 <span
                   className={`text-xs px-3 py-1 rounded-xl backdrop-blur-md font-['JetBrains_Mono',monospace] border transition-all ${
                     !landmarksReliable
-                      ? 'bg-amber-950/80 text-amber-300 border-amber-800'
-                      : 'bg-rose-950/80 text-rose-300 border-rose-800'
+                      ? 'bg-amber-950/90 text-amber-200 border-amber-500'
+                      : 'bg-red-600/95 text-white border-red-300 font-semibold shadow-lg'
                   }`}
                 >
                   {!landmarksReliable
                     ? `⚠ Chưa nhận rõ khuôn mặt${trackingStatusMessage ? `: ${trackingStatusMessage.replace(/^Tạm thời không đo được:?\s*/i, '')}` : ''}`
-                    : `⚠ Đang quay mặt đi (${deviationSeconds.toFixed(1)}s/${triggerSec.toFixed(0)}s)`}
+                    : '⚠ Hãy nhìn về phía camera'}
                 </span>
               </div>
             )}

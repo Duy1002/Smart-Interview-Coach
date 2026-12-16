@@ -25,17 +25,17 @@ export interface VisionMetric {
 export interface PoseThresholds {
   yawThreshold: number; // default 25.0
   pitchThreshold: number; // default 20.0
-  windowSeconds: number; // default 6.0
-  deviationTriggerSeconds: number; // default 5.0
+  windowSeconds: number; // default 4.0
+  deviationTriggerSeconds: number; // default 3.0
 }
 
 export type ThresholdPreset = 'standard' | 'strict' | 'relaxed' | 'custom';
 export type SittingPosition = 'center' | 'angled' | 'low_camera' | 'custom';
 
 export const THRESHOLD_PRESETS: Record<'standard' | 'strict' | 'relaxed', { name: string; description: string; yaw: number; pitch: number; window: number; trigger: number }> = {
-  standard: { name: 'Tiêu chuẩn', description: 'Yaw 25°, Pitch 20° (Window 6s/5s)', yaw: 25.0, pitch: 20.0, window: 6.0, trigger: 5.0 },
-  strict: { name: 'Nghiêm ngặt', description: 'Yaw 18°, Pitch 15° (Window 6s/5s)', yaw: 18.0, pitch: 15.0, window: 6.0, trigger: 5.0 },
-  relaxed: { name: 'Linh hoạt', description: 'Yaw 30°, Pitch 25° (Window 6s/5s)', yaw: 30.0, pitch: 25.0, window: 6.0, trigger: 5.0 },
+  standard: { name: 'Tiêu chuẩn', description: 'Yaw 25°, Pitch 20° (Window 4s/3s)', yaw: 25.0, pitch: 20.0, window: 4.0, trigger: 3.0 },
+  strict: { name: 'Nghiêm ngặt', description: 'Yaw 18°, Pitch 15° (Window 4s/3s)', yaw: 18.0, pitch: 15.0, window: 4.0, trigger: 3.0 },
+  relaxed: { name: 'Linh hoạt', description: 'Yaw 30°, Pitch 25° (Window 4s/3s)', yaw: 30.0, pitch: 25.0, window: 4.0, trigger: 3.0 },
 };
 
 export const SITTING_POSITION_PRESETS: Record<'center' | 'angled' | 'low_camera', { name: string; description: string; offset: { yaw: number; pitch: number; roll: number } }> = {
@@ -73,8 +73,8 @@ export function useMediaPipePose(onMetric?: (m: VisionMetric) => void) {
   const [thresholds, setThresholdsState] = useState<PoseThresholds>({
     yawThreshold: 25.0,
     pitchThreshold: 20.0,
-    windowSeconds: 6.0,
-    deviationTriggerSeconds: 5.0,
+    windowSeconds: 4.0,
+    deviationTriggerSeconds: 3.0,
   });
   const [activePreset, setActivePreset] = useState<ThresholdPreset>('standard');
   const [activeSittingPosition, setActiveSittingPosition] = useState<SittingPosition>('center');

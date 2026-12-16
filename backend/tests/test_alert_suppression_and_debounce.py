@@ -29,6 +29,14 @@ from app.services.speech_metrics import SpeechAnalysisResult
 
 class TestSlidingWindowDebounceAndQuota(unittest.TestCase):
     def setUp(self):
+        self._saved_settings = {
+            "deviation_window_sec": settings.deviation_window_sec,
+            "deviation_trigger_sec": settings.deviation_trigger_sec,
+            "cooldown_seconds": settings.cooldown_seconds,
+            "max_alerts_per_period": settings.max_alerts_per_period,
+            "alert_period_seconds": settings.alert_period_seconds,
+            "alert_sound_enabled": settings.alert_sound_enabled,
+        }
         # Explicit thresholds tested
         self.deviation_window_sec = 6.0
         self.deviation_trigger_sec = 5.0
@@ -42,6 +50,10 @@ class TestSlidingWindowDebounceAndQuota(unittest.TestCase):
         settings.max_alerts_per_period = self.max_alerts_per_period
         settings.alert_period_seconds = self.alert_period_seconds
         settings.alert_sound_enabled = False
+
+    def tearDown(self):
+        for k, v in self._saved_settings.items():
+            setattr(settings, k, v)
 
     def test_case_1_short_deviation_under_threshold_suppressed(self):
         """Case 1: Short deviation (<5.0s out of 6.0s window) does not trigger alert.

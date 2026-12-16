@@ -72,8 +72,8 @@ class Settings(BaseModel):
     ]
 
     # Vision & Head Pose Rules
-    deviation_window_sec: float = Field(default=6.0, gt=0)
-    deviation_trigger_sec: float = Field(default=5.0, gt=0)
+    deviation_window_sec: float = Field(default=4.0, gt=0)
+    deviation_trigger_sec: float = Field(default=3.0, gt=0)
 
     # Alert & Cooldown Control (HCI Week 6 Unified Rules)
     cooldown_seconds: float = Field(default=15.0, gt=0)

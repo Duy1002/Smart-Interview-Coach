@@ -44,16 +44,18 @@ class TestVisionGating(unittest.TestCase):
         self.assertEqual(len(session.timeline_events), 0)
 
     def test_alert_fires_only_when_reliable_and_deviated(self):
-        """Rule: Infer deviation and evaluate alert only when landmarks are reliable and duration >= 5s."""
+        """Rule: Infer deviation and evaluate alert only when landmarks are reliable and duration >= 3s."""
         session = InterviewSession(session_id="test_sess_reliable", mode="B")
 
         alert = None
         for t in range(6):
-            alert = session.record_vision_metric(
+            res = session.record_vision_metric(
                 is_deviated=True, yaw=30.0, pitch=15.0,
                 face_detected=True, landmarks_reliable=True,
                 deviation_seconds=999.0, timestamp=float(t),
             )
+            if res:
+                alert = res
 
         self.assertIsNotNone(alert)
         self.assertEqual(alert["category"], "vision")

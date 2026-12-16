@@ -26,12 +26,12 @@ class TestSlidingWindowAlert(unittest.TestCase):
         self.assertEqual(len(session.timeline_events), 0)
 
     def test_short_deviation_under_5s_does_not_fire_alert(self):
-        """Rule: Deviation lasting less than 5.0s out of 6.0s window does not trigger alert."""
+        """Rule: Deviation lasting less than 3.0s out of 4.0s window does not trigger alert."""
         session = InterviewSession(session_id="test_short_dev", mode="B")
 
-        # Feed 4 seconds of deviation (1 sample per second from t=1.0 to t=4.0)
+        # Feed 2 seconds of deviation (1 sample per second from t=1.0 to t=3.0)
         alerts = []
-        for t in [1.0, 2.0, 3.0, 4.0]:
+        for t in [1.0, 2.0, 3.0]:
             alert = session.record_vision_metric(
                 is_deviated=True,
                 yaw=30.0,
@@ -43,17 +43,16 @@ class TestSlidingWindowAlert(unittest.TestCase):
             if alert:
                 alerts.append(alert)
 
-        self.assertEqual(len(alerts), 0, "Deviation of 3s (<5s) must not trigger alert")
-        self.assertEqual(session.deviated_vision_frames, 4)
+        self.assertEqual(len(alerts), 0, "Deviation of 2s (<3s) must not trigger alert")
+        self.assertEqual(session.deviated_vision_frames, 3)
 
     def test_sustained_deviation_5s_triggers_alert(self):
-        """Rule: Deviation lasting at least 5.0s out of 6.0s window triggers HEAD_DEVIATED alert."""
+        """Rule: Deviation lasting at least 3.0s out of 4.0s window triggers HEAD_DEVIATED alert."""
         session = InterviewSession(session_id="test_sustained_dev", mode="B")
 
-        # Feed 6 seconds of deviation (t=1.0, 2.0, 3.0, 4.0, 5.0, 6.0)
-        # At t=6.0, duration is 5.0s (6.0 - 1.0)
-        alert_at_t6 = None
-        for t in [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]:
+        # Feed 3 seconds of deviation (t=1.0, 2.0, 3.0, 4.0 -> duration = 3.0s)
+        alert_at_t4 = None
+        for t in [1.0, 2.0, 3.0, 4.0]:
             alert = session.record_vision_metric(
                 is_deviated=True,
                 yaw=32.0,
@@ -63,14 +62,14 @@ class TestSlidingWindowAlert(unittest.TestCase):
                 timestamp=t,
             )
             if alert:
-                alert_at_t6 = alert
+                alert_at_t4 = alert
 
-        self.assertIsNotNone(alert_at_t6, "Deviation of 5.0s must trigger HEAD_DEVIATED alert")
-        self.assertEqual(alert_at_t6["category"], "vision")
-        self.assertEqual(alert_at_t6["code"], "HEAD_DEVIATED")
+        self.assertIsNotNone(alert_at_t4, "Deviation of 3.0s must trigger HEAD_DEVIATED alert")
+        self.assertEqual(alert_at_t4["category"], "vision")
+        self.assertEqual(alert_at_t4["code"], "HEAD_DEVIATED")
 
     def test_intermittent_deviation_decay_in_window(self):
-        """Rule: Looking back at camera reduces accumulated deviation below 5s/6s."""
+        """Rule: Looking back at camera reduces accumulated deviation below 3s/4s."""
         session = InterviewSession(session_id="test_intermittent", mode="B")
 
         # t=1.0: Deviated
@@ -84,23 +83,23 @@ class TestSlidingWindowAlert(unittest.TestCase):
         # t=5.0: Deviated again (1s)
         alert = session.record_vision_metric(is_deviated=True, yaw=30.0, pitch=0.0, face_detected=True, landmarks_reliable=True, timestamp=5.0)
 
-        # Total dev in window [0, 5.0] is only ~2s < 5.0s -> NO alert
+        # Total dev in window [1.0, 5.0] is only ~2s < 3.0s -> NO alert
         self.assertIsNone(alert, "Intermittent glances back to center must prevent false alert")
 
     def test_face_lost_resets_sliding_window(self):
         """Rule: If face is lost, sliding window is cleared so resumption starts from zero."""
         session = InterviewSession(session_id="test_face_lost_reset", mode="B")
 
-        # Deviated for 4 seconds (t=1 to t=4)
-        for t in [1.0, 2.0, 3.0, 4.0]:
+        # Deviated for 2 seconds (t=1 to t=3)
+        for t in [1.0, 2.0, 3.0]:
             session.record_vision_metric(is_deviated=True, yaw=30.0, pitch=0.0, face_detected=True, landmarks_reliable=True, timestamp=t)
 
-        # t=4.5: Face lost
-        session.record_vision_metric(is_deviated=False, yaw=0.0, pitch=0.0, face_detected=False, landmarks_reliable=False, timestamp=4.5)
+        # t=3.5: Face lost
+        session.record_vision_metric(is_deviated=False, yaw=0.0, pitch=0.0, face_detected=False, landmarks_reliable=False, timestamp=3.5)
 
-        # t=5.0: Face returns, deviated for 1 second (t=5 to t=6)
-        session.record_vision_metric(is_deviated=True, yaw=30.0, pitch=0.0, face_detected=True, landmarks_reliable=True, timestamp=5.0)
-        alert = session.record_vision_metric(is_deviated=True, yaw=30.0, pitch=0.0, face_detected=True, landmarks_reliable=True, timestamp=6.0)
+        # t=4.0: Face returns, deviated for 1 second (t=4 to t=5)
+        session.record_vision_metric(is_deviated=True, yaw=30.0, pitch=0.0, face_detected=True, landmarks_reliable=True, timestamp=4.0)
+        alert = session.record_vision_metric(is_deviated=True, yaw=30.0, pitch=0.0, face_detected=True, landmarks_reliable=True, timestamp=5.0)
 
         # Total after reset is only 1.0s -> No alert
         self.assertIsNone(alert, "Losing face must reset sliding window duration")

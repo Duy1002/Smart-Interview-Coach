@@ -560,8 +560,8 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
                 <div className="grid grid-cols-3 gap-1.5">
                   {(
                     [
-                      { id: 'standard', label: 'Vừa phải', title: 'Cho phép nghiêng đầu nhẹ; chỉ cảnh báo khi quay mặt hẳn đi quá 5 giây' },
-                      { id: 'strict', label: 'Nghiêm ngặt', title: 'Chỉ cần hơi quay hoặc cúi đầu quá 5 giây là cảnh báo' },
+                      { id: 'standard', label: 'Vừa phải', title: 'Cho phép nghiêng đầu nhẹ; chỉ cảnh báo khi quay mặt hẳn đi quá 3 giây' },
+                      { id: 'strict', label: 'Nghiêm ngặt', title: 'Chỉ cần hơi quay hoặc cúi đầu quá 3 giây là cảnh báo' },
                       { id: 'relaxed', label: 'Thoải mái', title: 'Thoải mái quay đầu suy nghĩ hoặc liếc ghi chú ngắn' },
                     ] as const
                   ).map((preset) => {
@@ -586,10 +586,10 @@ export const V2LobbyView: React.FC<V2LobbyViewProps> = (props) => {
                 </div>
                 <p style={{ color: 'var(--studio-text-muted)' }} className="text-[11px] leading-snug">
                   {activePreset === 'strict'
-                    ? 'Chỉ cần hơi quay hoặc cúi đầu quá 5 giây là cảnh báo.'
+                    ? 'Chỉ cần hơi quay hoặc cúi đầu quá 3 giây là cảnh báo.'
                     : activePreset === 'relaxed'
                       ? 'Thoải mái quay đầu suy nghĩ hoặc liếc ghi chú ngắn.'
-                      : 'Cho phép nghiêng đầu nhẹ; chỉ cảnh báo khi quay mặt hẳn đi quá 5 giây.'}
+                      : 'Cho phép nghiêng đầu nhẹ; chỉ cảnh báo khi quay mặt hẳn đi quá 3 giây.'}
                 </p>
               </div>
 
