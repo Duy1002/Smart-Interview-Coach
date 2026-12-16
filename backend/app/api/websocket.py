@@ -54,7 +54,6 @@ async def interview_websocket_endpoint(websocket: WebSocket):
     last_partial_at = 0.0
     ownership_start = 0.0
     segment_end = 0.0
-    client_start_sec: float | None = None
     continuation_from = None
     finalized_words = {}
 
@@ -241,7 +240,6 @@ async def interview_websocket_endpoint(websocket: WebSocket):
                         await send_event("error", {"code": "INVALID_SESSION_ID", "message": "start_session requires a non-empty session_id."})
                         continue
                     session_id = requested_session_id
-                    client_start_sec = timestamp_ms / 1000.0
                     mode = data.get("mode", payload.get("mode", "B"))
                     session = InterviewSession(session_id=session_id, mode=mode)
                     session.alert_engine.muted = data.get("alerts_enabled", True) is False
@@ -289,7 +287,14 @@ async def interview_websocket_endpoint(websocket: WebSocket):
                         silero.reset()
                         vad_accumulator._reset()
                         voiced_spans.clear()
+                        audio_offset_sec = None
+                        samples_received = 0
+                        reported_audio_drift_sec = 0.0
+                        ownership_start = session.elapsed_sec
                         last_partial_at = session.elapsed_sec
+                        segment_id = str(uuid.uuid4())
+                        revision = 0
+                        continuation_from = None
 
                 elif msg_type == "set_question":
                     if session and session.is_active:
